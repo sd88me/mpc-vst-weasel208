@@ -28,7 +28,7 @@
 
 - 2026-12-08, fourth round: text-only section bar, "PATCH MODE" button, every source jack named, longer envelope
   sliders and output jacks in the blank columns, jacks and numbered plugs rendered in 3D, screws, a soft top light; dashed rings
-  and yellow edge strips while a cord is in hand; mark and sigil (4:7) after the name.
+  and yellow edge strips while a cord is in hand; mark and sigil (7:8) after the name.
   Off-centre plugs: the MPC keeps an XYPad puck wholly inside its bounds, so positions must allow for half the puck.
 
 - 2026-12-08, Live III: Beta 2 loads, plugs are centred, the preset list loads. Seen: long cords dotted (pool of 128 pucks per
