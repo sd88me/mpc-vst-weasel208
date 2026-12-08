@@ -7,7 +7,13 @@ by Buchla.
 ![The panel](docs/screenshots/panel.png)
 
 **Status: beta.** It runs on an MPC Live III. The Force and other 32-bit devices have not been tried, and it has not been compared
-with a real 208. There is no packaged download yet.
+with a real 208.
+
+## Install
+Download from [Releases](https://github.com/sd88me/mpc-vst-weasel208/releases/latest). For 64-bit MPCs only.
+
+- `Weasel-208-<version>-mpc-aarch64.zip`: unzip on the device and run `install.sh`.
+- `Weasel-208-<version>-mpc-sdk.zip`: copy the folder inside into `VST2 Plugins` on the device's drive, then restart MPC.
 
 ## What is in it
 - Complex oscillator with the timbre wavefolder, modulation oscillator (FM, AM, balanced), dual lopass gate with its three modes.
