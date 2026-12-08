@@ -73,11 +73,11 @@ int main(int argc, char **argv)
 	wait(1000);
 	CHECK(pin(kP_pin_levela_env) > 0, "Init has no cord from the envelope to gate A");
 
-	// view 2 (pulser and oscillators): env at (1220, 378), timbre's jack at (2028, 566) is on view 3; pitch at (1788, 566)
+	// view 2 (pulser and oscillators): env at (1200, 531), timbre's jack at (2028, 566) is on view 3; pitch at (1788, 566)
 	e->setParameter(e, kP_view, 0.5f);
 	wait(400);
 	const float ox = float(lay::kViewX[1]);
-	drag(1220 - ox, 378, 1788 - ox, 566);
+	drag(1200 - ox, 531, 1788 - ox, 566);
 	CHECK(pin(kP_pin_pitch_env) == 1, "drag env -> pitch: pin %d", pin(kP_pin_pitch_env));
 	wait(600);
 	// playing: numbered plugs, no cords over the controls; patch mode: cords too
@@ -105,13 +105,30 @@ int main(int argc, char **argv)
 		}
 		CHECK(off == 0, "%d plugs are not on a jack", off);
 	}
+	{ // PANEL's Q-Links act on the section whose title was tapped, and take its values
+		CHECK(e->getParameter(e, kP_qcv) < 0.5f && e->getParameter(e, kP_qv00) < 0.5f, "Q-Link marks before any title was tapped");
+		e->setParameter(e, kP_qfocus, 1.0f / 7.0f);
+		wait(200);
+		e->setParameter(e, kP_q01, 0.7f);
+		wait(100);
+		CHECK(std::fabs(e->getParameter(e, kP_seq_v1) - 0.7f) < 0.02f, "Q-Link 1 on the sequencer: step 1 is %f", e->getParameter(e, kP_seq_v1));
+		const float reverb = e->getParameter(e, kP_reverb);
+		e->setParameter(e, kP_qfocus, 1.0f);
+		wait(200);
+		CHECK(std::fabs(e->getParameter(e, kP_q01 + 2) - reverb) < 0.02f, "Q-Link 3 on the output section does not show reverb");
+		CHECK(std::fabs(e->getParameter(e, kP_seq_v1) - 0.7f) < 0.02f, "changing section moved step 1");
+		e->setParameter(e, kP_qfocus, 1.0f / 7.0f);
+		wait(200);
+		CHECK(e->getParameter(e, kP_qcv) > 0.5f || e->getParameter(e, kP_view) > 0.1f, "no corners round the section on screen");
+	}
 	// while a cord is in hand: the jacks that can take it are ringed and the sides that scroll are lit
 	auto hint = [&](int p) { return e->getParameter(e, p); };
 	touch(1690 - ox, 531);
 	touch(1690 - ox, 480);
 	touch(1600 - ox, 420);
 	wait(300);
-	CHECK(hint(kP_ring_in) > 0.05f && hint(kP_ring_out) < 0.05f, "from an output: rings %f %f", hint(kP_ring_in), hint(kP_ring_out));
+	auto rings = [&]() { int n = 0; for (int i = 0; i < 14; ++i) n += hint(kP_rv00 + i) > 0.05f; return n; };
+	CHECK(rings() > 0, "from an output: no rings");
 	CHECK(hint(kP_edge_l) > 0.5f && hint(kP_edge_r) > 0.5f, "no edge strips");
 	CHECK(hint(kP_hover) < 0.5f, "hover ring over bare panel");
 	touch(1518 - ox, 500);
@@ -121,7 +138,7 @@ int main(int argc, char **argv)
 	touch(1518 - ox, 450);
 	touch(600, 200);
 	lift_finger();
-	CHECK(hint(kP_ring_in) < 0.05f && hint(kP_edge_l) < 0.5f && hint(kP_edge_r) < 0.5f, "hints left on after letting go");
+	CHECK(rings() == 0 && hint(kP_edge_l) < 0.5f && hint(kP_edge_r) < 0.5f, "hints left on after letting go");
 	CHECK(shownChunks() == 0, "cords drawn outside patch mode");
 	e->setParameter(e, kP_cables, 1.0f);
 	wait(600);

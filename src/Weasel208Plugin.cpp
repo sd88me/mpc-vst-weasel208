@@ -175,6 +175,7 @@ public:
 	// effSetChunk (wrapped below): the program re-pick that follows a project load is ignored.
 	VstIntPtr setChunk(AEffect *e, VstIntPtr value, void *ptr, VstIntPtr (*orig)(AEffect *, VstInt32, VstInt32, VstIntPtr, void *, float))
 	{
+		stateAt_.store(nowMs()); // from here the worker holds back: the state's values are coming
 		const VstIntPtr r = orig(e, effSetChunk, 0, value, ptr, 0.0f);
 		if (r) {
 			ignoreProgUntil_.store(nowMs() + 2000);

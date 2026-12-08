@@ -61,11 +61,16 @@ def default01(key):
 _fonts = {}
 
 
-def font(px):
-    px = int(round(px * S))
-    if px not in _fonts:
-        _fonts[px] = ImageFont.truetype(ITALIC, px)
-    return _fonts[px]
+CAP = 15.0                      # the controls' names: capital italics, as big as the legends
+CONDENSE = 0.84                 # the instrument's lettering is a condensed sans
+UPRIGHT = os.path.join(FONTS, "LiberationSans-Bold.ttf")
+
+
+def font(px, upright=False):
+    key = (int(round(px * S)), upright)
+    if key not in _fonts:
+        _fonts[key] = ImageFont.truetype(UPRIGHT if upright else ITALIC, key[0])
+    return _fonts[key]
 
 
 class Ink:
@@ -73,27 +78,80 @@ class Ink:
         self.im = Image.new("RGBA", (width * S, H * S), BLUE + (0,))
         self.d = ImageDraw.Draw(self.im)
 
-    def width(self, s, size):
-        return font(size).getlength(s) / S
+    def width(self, s, size, upright=False, track=0.0):
+        f = font(size, upright)
+        return (f.getlength(s) * CONDENSE + track * S * max(0, len(s) - 1)) / S
 
-    def text(self, s, x, y, size, align="c", colour=BLUE):
-        self.d.text((x * S, y * S), s, font=font(size), fill=colour, anchor={"c": "mm", "l": "lm", "r": "rm"}[align])
-        return self.width(s, size)
+    def text(self, s, x, y, size, align="c", colour=BLUE, upright=False, track=0.0):
+        f = font(size, upright)
+        w = self.width(s, size, upright, track)
+        pad = int(size * S)
+        full = int(f.getlength(s) + track * S / CONDENSE * len(s)) + 2 * pad
+        mask = Image.new("L", (full, 3 * pad), 0)
+        d = ImageDraw.Draw(mask)
+        if track:
+            cx = float(pad)
+            for ch in s:
+                d.text((cx, 1.5 * pad), ch, font=f, fill=255, anchor="lm")
+                cx += f.getlength(ch) + track * S / CONDENSE
+        else:
+            d.text((pad, 1.5 * pad), s, font=f, fill=255, anchor="lm")
+        mask = mask.resize((max(1, int(round(full * CONDENSE))), 3 * pad), Image.LANCZOS)
+        x0 = {"c": x - w / 2, "l": x, "r": x - w}[align]
+        self.im.paste(Image.new("RGBA", mask.size, tuple(colour) + (255,)), (int(round(x0 * S - pad * CONDENSE)), int(round(y * S - 1.5 * pad))), mask)
+        return w
 
-    def spaced(self, words, x0, x1, y, size):
-        """The panel's section titles: capitals, the words set wide apart across the section."""
+    def spaced(self, words, x0, x1, y, size, upright=False, track=0.9):
+        """Capitals with the words set wide apart across a span (section titles upright, captions italic)."""
         words = words.split()
-        total = sum(self.width(w, size) for w in words)
-        gap = min(size * 1.4, (x1 - x0 - 14 - total) / max(1, len(words) - 1)) if len(words) > 1 else 0
-        if len(words) > 1:
-            gap = max(gap, size * 0.45)
-        while total + gap * (len(words) - 1) > x1 - x0 - 10 and size > 8:
+        gaps = max(1, len(words) - 1)
+        while True:
+            total = sum(self.width(w, size, upright, track) for w in words)
+            gap = min(size * 1.5, (x1 - x0 - 12 - total) / gaps) if len(words) > 1 else 0
+            if total + max(gap, size * 0.4) * (len(words) - 1) <= x1 - x0 - 8 or size <= 8:
+                break
             size -= 0.5
-            total = sum(self.width(w, size) for w in words)
-            gap = max(min(gap, size * 0.45), size * 0.35) if len(words) > 1 else 0
         x = (x0 + x1) / 2 - (total + gap * (len(words) - 1)) / 2
         for w in words:
-            x += self.text(w, x, y, size, "l") + gap
+            x += self.text(w, x, y, size, "l", upright=upright, track=track) + gap
+
+    def caption(self, s, x, y, size):
+        """A control's name as the instrument prints it: capitals wide-set, anything else as it comes."""
+        words = s.split()
+        if s != s.upper() or not words:
+            self.text(s, x, y, size)
+            return
+        w = [self.width(t, size, track=0.9) for t in words]
+        gap = size * 0.95
+        cur = x - (sum(w) + gap * (len(w) - 1)) / 2
+        for t, tw in zip(words, w):
+            self.text(t, cur, y, size, "l", track=0.9)
+            cur += tw + gap
+
+    def dashes(self, pts, w=1.6, on=7.0, off=5.0):
+        """A dashed signal line through the points."""
+        run, draw = on, True
+        for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+            length = math.hypot(bx - ax, by - ay)
+            t = 0.0
+            while t < length - 1e-6:
+                step = min(run, length - t)
+                if draw:
+                    self.line(ax + (bx - ax) * t / length, ay + (by - ay) * t / length,
+                              ax + (bx - ax) * (t + step) / length, ay + (by - ay) * (t + step) / length, w)
+                t += step
+                run -= step
+                if run <= 1e-6:
+                    draw = not draw
+                    run = on if draw else off
+
+    def head(self, x, y, dx, dy, size=6.0):
+        """An arrow head at (x, y) pointing along (dx, dy)."""
+        n = math.hypot(dx, dy)
+        dx, dy = dx / n, dy / n
+        bx, by = x - dx * size, y - dy * size
+        self.d.polygon([(x * S, y * S), ((bx - dy * size * 0.6) * S, (by + dx * size * 0.6) * S),
+                        ((bx + dy * size * 0.6) * S, (by - dx * size * 0.6) * S)], fill=BLUE)
 
     def line(self, x0, y0, x1, y1, w=1.8, colour=BLUE):
         self.d.line([(x0 * S, y0 * S), (x1 * S, y1 * S)], fill=colour, width=max(1, int(round(w * S))))
@@ -107,6 +165,12 @@ class Ink:
     def arrow(self, x, y, up=True):
         s = -1 if up else 1
         self.d.polygon([((x - 4) * S, (y - 3 * s) * S), ((x + 4) * S, (y - 3 * s) * S), (x * S, (y + 5 * s) * S)], fill=BLUE)
+
+    def box(self, x0, y0, x1, y1, r, fill, outline, width):
+        part = Image.new("RGBA", self.im.size, (0, 0, 0, 0))
+        ImageDraw.Draw(part).rounded_rectangle([x0 * S, y0 * S, x1 * S, y1 * S], r * S, fill=fill,
+                                               outline=outline + (255,), width=int(width * S))
+        self.im.alpha_composite(part)
 
     def brand(self, cx, cy, h, file="mark-large-cream.svg"):
         import cairosvg, io
@@ -123,7 +187,7 @@ def title(ink, right, cy, size=32):
     ink.brand(right - 17, cy, size, "sigil-weasel-208-cream.svg")
     ink.line(right - 41, cy - size * 0.45, right - 41, cy + size * 0.45, 1.4)
     ink.brand(right - 65, cy, size * 0.94)
-    ink.text("Weasel-208", right - 92, cy, size, "r")
+    ink.text("WEASEL-208", right - 92, cy, size * 0.92, "r", upright=True)
 
 
 def glyph(ink, kind, cx, cy, w=46, h=11, lw=1.9):
@@ -174,7 +238,7 @@ class Page:
         self.ink.line(x0, y1, x1, y1)
         self.ink.line(x0, bottom, x1, bottom)
         for t, a, b in spans:
-            self.ink.spaced(t, a, b, (y0 + y1) / 2 + 1, 13)
+            self.ink.spaced(t, a, b, (y0 + y1) / 2 + 1, 12, upright=True, track=1.4)
             self.ink.line(a, y0, a, bottom)
         self.ink.line(x1, y0, x1, bottom)
 
@@ -232,33 +296,42 @@ class Page:
             self.ext(key, (vb[0], vb[1], vb[0] + vb[2], vb[1] + vb[3]))
 
     # -- toggles
-    def toggle(self, key, cx, cy, colour, rows, title=None, lw=None, title_y=None, size=13):
-        """A bat toggle with its positions printed beside it, top to bottom. Three positions: each row (toggle and legend) is a
-        tap target. Two positions: the whole switch is one target that flips. rows: (legend or "g:<glyph>", value)."""
+    def toggle(self, key, cx, cy, colour, rows, title=None, lw=None, title_y=None, size=14):
+        """A bat toggle with its positions printed close beside it, top to bottom, as on the instrument; the position it is at is
+        marked lightly (MARK). Three positions: each row (toggle and legend) is a tap target. Two: the whole switch is one target
+        that flips. rows: (legend or "g:<glyph>", value)."""
         n = len(rows)
-        pitch = 36 if n == 3 else 40
-        lw = lw or max(48 if t.startswith("g:") else self.ink.width(t, size) for t, _ in rows) + 8
-        ys = [cy + pitch * (i - (n - 1) / 2) for i in range(n)]
+        pitch = 25 if n == 3 else 30
+        widths = [36 if t.startswith("g:") else self.ink.width(t, size) for t, _ in rows]
+        lw = lw or max(widths) + 16
+        x0, top = cx + 24, cy - pitch * n / 2
         order = [None] * n
         for i, (t, v) in enumerate(rows):
-            y = ys[i]
+            y = top + pitch * (i + 0.5)
             if t.startswith("g:"):
-                glyph(self.ink, t[2:], cx + 25 + lw / 2, y)
+                glyph(self.ink, t[2:], x0 + 18, y, 36, 10, 1.7)
             else:
-                self.ink.text(t, cx + 28, y + 1, size, "l")
+                self.ink.text(t, x0, y + 1, size, "l")
             order[v] = 0 if i == 0 else 2 if i == n - 1 else 1
-        full = (int(cx - 24), int(ys[0] - pitch / 2), int(52 + lw), int(pitch * n))
+        spare = 7                 # tap areas reach a little past the ends, where there is nothing else
+        left = int(cx - 22)
+        width = int(max(x0 + max(widths) + 8, x0 + lw - 8) - left)
+        seg = lambda i: {"text": rows[i][0], "x": int(x0) - left, "w": int(round(widths[i]))}
         if n == 2:
             values = [v for _, v in rows]
-            self.w.append({"kind": "flip", "key": key, "box": full, "rows": [values.index(0), values.index(1)], "pitch": pitch})
+            self.w.append({"kind": "flip", "key": key, "box": (left, int(top) - spare, width, pitch * 2 + spare * 2), "pitch": pitch,
+                           "spare": spare, "segs": [seg(values.index(v)) for v in (0, 1)], "rows": [values.index(0), values.index(1)]})
         else:
             for i, (_, v) in enumerate(rows):
-                self.w.append({"kind": "row", "key": key, "box": (full[0], int(ys[i] - pitch / 2), full[2], pitch), "bid": v, "n": n})
+                above, below = (spare if i == 0 else 0), (spare if i == n - 1 else 0)
+                self.w.append({"kind": "row", "key": key, "box": (left, int(top + pitch * i) - above, width, pitch + above + below),
+                               "bid": v, "n": n, "pitch": pitch, "above": above, "seg": seg(i)})
         self.w.append({"kind": "toggle", "key": key, "box": (cx - TBOX[0] // 2, int(cy - TBOX[1] / 2), *TBOX), "colour": colour,
                        "frames": order})
+        ty = title_y or top + pitch * n + 14
         if title:
-            self.ink.text(title, cx - 18, title_y or ys[-1] + pitch / 2 + 11, 12.5, "l")
-        self.ext(key, (full[0], full[1], full[0] + full[2], (title_y or ys[-1] + pitch / 2 + 11) + 8))
+            self.ink.caption(title, (cx - 14 + x0 + max(widths)) / 2, ty, CAP)
+        self.ext(key, (left, int(top) - spare, left + width, ty + 8))
 
     def switch(self, key, cx, cy, colour, caption=None):
         """A two-position toggle that flips when tapped (up = on)."""
@@ -288,11 +361,11 @@ def header(p):
     ink = p.ink
     for x in (12, 1268):
         p.holes.append({"kind": "screw", "x": x, "y": 14})
-    ink.text("PROGRAM", 28, 22, 13, "l")
-    ink.text("BOARD", 28, 40, 13, "l")
+    ink.text("PROGRAM", 28, 21, CAP, "l", track=0.9)
+    ink.text("BOARD", 28, 41, CAP, "l", track=0.9)
     p.holes.append({"kind": "edge", "x": 108, "y": 16, "w": 318, "h": 32})
-    ink.spaced("STORED PROGRAM SOUND SOURCE", 438, 730, 22, 14)
-    ink.spaced("MODEL 208", 438, 730, 43, 14)
+    ink.spaced("STORED PROGRAM", 438, 730, 22, 14, upright=True)
+    ink.spaced("SOUND SOURCE", 438, 730, 43, 14, upright=True)
     p.push("fav_add", 776, 31, "save")
     p.push("fav_del", 862, 31, "delete")
     title(ink, 1262, 31, 34)
@@ -302,151 +375,8 @@ T6 = ["10", "8", "6", "4", "2", "0"]
 TIMES = [".002", ".02", ".2", "1", "3", "10"]
 
 
-def page_sound():
-    p = Page("SOUND", 0)
-    header(p)
-    ink = p.ink
-    p.sections([("MODULATION OSCILLATOR", 8, 346), ("COMPLEX OSCILLATOR", 346, 744), ("DUAL LOPASS GATE", 744, 1062), ("OUTPUT SECTION", 1062, 1272)])
-    # modulation oscillator
-    p.toggle("mod_kbd", 40, 142, "blue", [("in", 0), ("out", 1)], "KEYBOARD", title_y=206)
-    p.toggle("mod_wave", 150, 144, "blue", [("g:saw", 0), ("g:square", 1), ("g:tri", 2)], "WAVESHAPE", title_y=206)
-    p.knob("mod_fine", 298, 140, 56, "teal", "fine tuning")
-    p.toggle("mod_mode", 40, 270, "blue", [("balanced external", 0), ("a. m. oscillator", 1), ("f. m. oscillator", 2)], "MODULATION",
-             lw=160, title_y=334)
-    p.pair("idx_cv", "idx", 96, "blue", "INDEX", ["1.0", ".8", ".6", ".4", ".2", "0"])
-    p.pair("frq_cv", "frq", 258, "blue", "FREQUENCY", ["50", "16", "5", "1.6", ".5", ".16"])
-    # complex oscillator
-    p.toggle("cmp_kbd", 376, 142, "orange", [("in", 0), ("out", 1)], "KEYBOARD", title_y=206)
-    p.toggle("cmp_sign", 376, 266, "orange", [("\u2013", 1), ("+", 0)], "sign", lw=34, title_y=332)
-    p.knob("cmp_fine", 482, 268, 56, "red", "fine tuning")
-    p.knob("waveshape", 566, 154, 72, "red", None, ring=["", "2", "4", "6", "8", "10"])
-    glyph(ink, "sine", 520, 204, 22, 12)
-    ink.text("waveshape", 568, 226, 12.5)
-    p.toggle("wave_sel", 660, 156, "orange", [("g:spike", 0), ("g:square", 1), ("g:tri", 2)], None)
-    p.pair("pitch_cv", "pitch", 444, "orange", "PITCH", ["1760", "880", "440", "220", "110", "55"])
-    p.pair("tim_cv", "tim", 646, "orange", "TIMBRE", T6)
-    # dual lopass gate
-    ink.text("SIGNAL ROUTING", 758, 142, 12.5, "l")
-    ink.line(758, 154, 866, 154, 1.4)
-    p.toggle("routing", 904, 142, "black", [("from mod. osc.", 0), ("preamp", 1), ("series", 2)], None, lw=114)
-    ink.text("gate A", 756, 208, 12.5, "l")
-    ink.text("gate B", 908, 208, 12.5, "l")
-    p.toggle("g1_mode", 774, 270, "black", [("lowpass", 0), ("combination", 1), ("v. c. amp", 2)], None, lw=94, size=12)
-    p.toggle("g2_mode", 928, 270, "black", [("lowpass", 0), ("combination", 1), ("v. c. amp", 2)], None, lw=94, size=12)
-    ink.text("MODE SELECT", 903, 336, 12.5)
-    p.pair("g1_cv", "g1", 822, "black", "LEVEL A", T6)
-    p.pair("g2_cv", "g2", 984, "black", "LEVEL B", T6)
-    # output
-    p.knob("chan_a", 1117, 136, 60, "teal", "channel A", ring="dots")
-    p.knob("chan_b", 1218, 136, 60, "teal", "channel B", ring="dots")
-    p.knob("reverb", 1117, 258, 60, "teal", "reverberation", ring="dots")
-    p.toggle("stereo", 1200, 258, "black", [("mono", 0), ("A | B", 1)], None, lw=40)
-    ink.line(1062, 322, 1272, 322)
-    p.knob("volume", 1167, 440, 112, "red", None, ring=[str(i) for i in range(11)])
-    ink.spaced("OUTPUT LEVEL", 1062, 1272, 572, 14)
-    p.qrows = [["idx_cv", "idx", "frq_cv", "frq"], ["pitch", "tim_cv", "tim", "waveshape"], ["g1_cv", "g1", "g2_cv", "g2"],
-               ["chan_a", "chan_b", "reverb", "volume"]]
-    return p
-
-
-def page_time():
-    p = Page("TIME", 1)
-    header(p)
-    ink = p.ink
-    p.sections([("SEQUENTIAL VOLTAGE SOURCE", 8, 492), ("ENVELOPE GENERATOR", 492, 848), ("PULSER", 848, 1138), ("RANDOM VOLTAGE", 1138, 1272)])
-    # sequencer
-    p.toggle("seq_trig", 44, 144, "blue", [("keyboard", 0), ("pulser", 1), ("off", 2)], "TRIGGER SOURCE")
-    p.toggle("stages", 230, 144, "blue", [("3", 0), ("4", 1), ("5", 2)], "STAGES", lw=52)
-    xs = [78 + 90 * i for i in range(5)]
-    p.lamp("lamp_seq", 0, 0, [(x, 224) for x in xs], 5)
-    for i, x in enumerate(xs):
-        p.switch("seq_p%d" % (i + 1), x + 6, 274, "blue", str(i + 1))
-        p.slider("seq_v%d" % (i + 1), x, "blue", 374, 182)
-        if i:
-            for k in range(11):
-                ink.line(x - 62, 374 + 18.2 * k, x - 28, 374 + 18.2 * k, 1.4 if k % 2 == 0 else 1.0)
-    for k, t in enumerate(T6):
-        ink.text(t, 30, 374 + 36.4 * k + 1, 12)
-    ink.line(8, 340, 492, 340)
-    ink.text("PULSE SEQUENCE", 250, 328, 12.5)
-    ink.spaced("OUTPUT VOLTAGE LEVELS", 40, 460, 596, 14)
-    # envelope
-    p.toggle("env_trig", 520, 144, "orange", [("keyboard", 0), ("pulser", 1), ("sequencer", 2)], "TRIGGER SOURCE")
-    p.toggle("env_mode", 696, 144, "orange", [("sustained", 0), ("transient", 1), ("off", 2)], "MODE SELECT")
-    p.lamp("lamp_env", 0, 0, [(670, 270)], 2)
-    for key, x in (("att", 566), ("dur", 670), ("dec", 774)):
-        p.slider(key, x, "orange", 374, 182)
-    p.scale(576, 660, 374, 182, TIMES)
-    p.scale(680, 764, 374, 182, TIMES)
-    for t, x in (("attack", 566), ("duration", 670), ("decay", 774)):
-        ink.text(t, x, 596, 13)
-    ink.line(492, 340, 848, 340)
-    # pulser
-    p.toggle("pul_trig", 874, 144, "yellow", [("keyboard", 0), ("self", 1), ("sequencer", 2)], "TRIGGER")
-    p.toggle("pul_mode", 1030, 134, "yellow", [("triggered", 0), ("off", 1)], None)
-    p.push("pul_one", 1030, 208, "one")
-    p.knob("pul_sync", 902, 278, 56, "teal", None, ring=None, strip="sync", value=False)
-    for i, t in enumerate(["free", "1/1", "1/2", "1/4", "1/8", "1/8T", "1/16", "1/32"]):
-        ink.dot(*polar(902, 278, 33, SYNC_ANGLES[i]), 1.7)
-    ink.text("SYNC", 954, 278, 12.5, "l")
-    p.holes.append({"kind": "lcd", "x": 1000, "y": 267, "w": 58, "h": 22})
-    p.w.append({"kind": "value", "key": "pul_sync", "box": (1000, 267, 58, 22)})
-    p.ext("pul_sync", (870, 246, 1062, 310))
-    p.lamp("lamp_pul", 0, 0, [(1100, 278)], 2)
-    p.pair("per_cv", "per", 993, "yellow", "PERIOD", TIMES)
-    ink.line(848, 340, 1138, 340)
-    # random
-    p.toggle("rnd_trig", 1165, 144, "white", [("keyboard", 0), ("pulser", 1), ("off", 2)], None)
-    ink.text("TRIGGER SOURCE", 1205, 212, 11.5)
-    ink.line(1138, 232, 1272, 232)
-    p.qrows = [["seq_v1", "seq_v2", "seq_v3", "seq_v4"], ["seq_v5", "att", "dur", "dec"], ["per_cv", "per"]]
-    return p
-
-
-AMOUNT = {"period": "per_cv", "index": "idx_cv", "freq": "frq_cv", "pitch": "pitch_cv", "timbre": "tim_cv", "levela": "g1_cv",
-          "levelb": "g2_cv", "attack": "att_cv", "duration": "dur_cv", "decay": "dec_cv"}
-ROW_NAMES = {"period": "PERIOD", "index": "INDEX", "freq": "FREQUENCY", "pitch": "PITCH", "timbre": "TIMBRE", "levela": "LEVEL A",
-             "levelb": "LEVEL B", "attack": "attack", "duration": "duration", "decay": "decay", "invin": "inverter in", "portain": "portamento in"}
-COL_NAMES = {"seq": "seq", "env": "env", "pulser": "pulser", "rnd1": "rand 1", "rnd2": "rand 2", "rnd3": "rand 3", "rnd4": "rand 4",
-             "pres": "pressure", "key": "key v.", "porta": "porta", "preset": "preset v.", "inv": "inverter", "modcv": "mod c.v."}
 INK_OF = {"blue": (22, 66, 176), "orange": (226, 96, 20), "yellow": (214, 166, 0), "white": (244, 242, 232), "violet": (112, 70, 168),
           "black": (24, 24, 28), "grey": (112, 116, 122), "red": (190, 28, 32)}
-PIN_X0, PIN_DX, PIN_Y0, PIN_DY = 196, 70, 130, 41
-
-
-def page_patch():
-    p = Page("PATCH", 2)
-    header(p)
-    ink = p.ink
-    ink.line(8, 60, 1272, 60)
-    ink.line(8, 108, 1272, 108)
-    ink.line(8, H - 6, 1272, H - 6)
-    for x in (8, 158, 1094, 1272):
-        ink.line(x, 60, x, H - 6)
-    ink.text("TO ↓   FROM →", 83, 85, 12.5)
-    for i, (s, _) in enumerate(SRCS):
-        x = PIN_X0 + PIN_DX * i
-        ink.text(COL_NAMES[s], x, 74, 11.5)
-        ink.dot(x, 94, 8.5)
-        ink.dot(x, 94, 7, INK_OF[SRC_COLOUR[s]])
-    ink.spaced("AMOUNT", 1096, 1272, 85, 13)
-    for r, (d, _) in enumerate(DESTS):
-        y = PIN_Y0 + PIN_DY * r
-        ink.text(ROW_NAMES[d], 148, y + 1, 12.5, "r")
-        if r:
-            ink.line(8, y - PIN_DY / 2, 1272, y - PIN_DY / 2, 2.2 if d in ("attack", "invin") else 0.8)
-        for i, (s, _) in enumerate(SRCS):
-            x = PIN_X0 + PIN_DX * i
-            key = "pin_%s_%s" % (d, s)
-            p.w.append({"kind": "pin", "key": key, "box": (x - PIN_DX // 2, y - 20, PIN_DX, 40), "colour": SRC_COLOUR[s]})
-        if d in AMOUNT:
-            key = AMOUNT[d]
-            p.w.append({"kind": "bar", "key": key, "box": (1100, y - 19, 124, 38)})
-            p.holes.append({"kind": "lcd", "x": 1229, "y": y - 11, "w": 36, "h": 22})
-            p.w.append({"kind": "value", "key": key, "box": (1229, y - 11, 36, 22)})
-            p.ext(key, (1100, y - 19, 1265, y + 19))
-    p.qrows = [["per_cv", "idx_cv", "frq_cv", "pitch_cv"], ["tim_cv", "g1_cv", "g2_cv"], ["att_cv", "dur_cv", "dec_cv"]]
-    return p
 
 
 def page_perform():
@@ -476,7 +406,7 @@ def page_perform():
         ink.text(t, 508, y + 1, 12)
         for a, b in ((524, 544), (596, 664), (716, 784)):
             ink.line(a, y, b, y, 1.4)
-    ink.spaced("PRESET PADS", 460, 920, 560, 14)
+    ink.spaced("PRESET PADS", 460, 920, 560, CAP)
     ink.line(460, 420, 920, 420)
     # the MPC's own
     p.toggle("run", 972, 150, "yellow", [("always", 0), ("with transport", 1), ("while keys held", 2)], "SELF PULSER RUNS",
@@ -569,7 +499,7 @@ def rendered(name):
 PLATE = np.array([190.0, 193.0, 198.0])
 
 
-def plate_art(name, flat=0.86):
+def plate_art(name, flat=0.86, printed=True):
     """A page's plate: the render with the studio lights' fall-off divided out (against the blank plate), then the printing."""
     def load(n):
         im = Image.open(os.path.join(RENDER, "bg_%s.png" % n)).convert("RGB")
@@ -578,8 +508,8 @@ def plate_art(name, flat=0.86):
     # a little of the sheen is kept, so it still reads as metal
     gain = 1.0 + flat * (PLATE / np.maximum(blank, 1.0) - 1.0)
     art = Image.fromarray(np.clip(np.asarray(load(name), np.float32) * gain, 0, 255).astype(np.uint8)).convert("RGBA")
-    ink = Image.open(os.path.join(WORK, "ink_%s.png" % name)).resize((W, H), Image.LANCZOS)
-    art.alpha_composite(ink)
+    if printed:
+        art.alpha_composite(Image.open(os.path.join(WORK, "ink_%s.png" % name)).resize((W, H), Image.LANCZOS))
     return art.convert("RGB")
 
 
@@ -749,28 +679,58 @@ def toggle_frame(colour, pos):
     return im.resize(TBOX, Image.LANCZOS)
 
 
-def mark(im, y0, y1):
-    ImageDraw.Draw(im).rounded_rectangle([50, y0 + 3, im.width - 2, y1 - 4], 7, fill=(22, 66, 176, 52), outline=(22, 66, 176, 190), width=1)
+MARK = os.environ.get("W208_MARK", "tint")      # how a switch's position is shown: "line" under it, or a soft "tint" behind it
 
 
-def row_images(w, h):
-    on, off = "row_on_%dx%d.png" % (w, h), "row_off_%dx%d.png" % (w, h)
+def segment(im, seg, y0, pitch):
+    """The mark on the position the switch is at, over the printed legend."""
+    ss = 4
+    w, h = seg["w"] + (28 if seg.get("pip") is not None else 10), pitch
+    part = Image.new("RGBA", (w * ss, h * ss), (0, 0, 0, 0))
+    d = ImageDraw.Draw(part)
+    mid = h * ss / 2
+    if seg.get("pip") is not None:
+        px = (seg["pip"] - seg["x"] + 14) * ss
+        d.ellipse([px - 4 * ss, mid - 4 * ss, px + 4 * ss, mid + 4 * ss], fill=BLUE + (255,))
+    elif MARK == "tint":
+        d.rounded_rectangle([0, mid - 10 * ss, w * ss - 1, mid + 11 * ss], 10 * ss, fill=BLUE + (58,))
+    else:
+        d.rounded_rectangle([5 * ss, mid + 9 * ss, (w - 5) * ss, mid + 12 * ss], int(1.5 * ss), fill=(232, 108, 18, 255))
+    x = seg["x"] - (14 if seg.get("pip") is not None else 5)
+    part = part.resize((w, h), Image.LANCZOS)
+    im.alpha_composite(part, (max(0, x), y0), (max(0, -x), 0))
+
+
+def seg_name(seg):
+    t = seg["text"].replace("g:", "g_").replace("+", "plus").replace("\u2013", "minus").replace("|", "i")
+    where = "%d_%d%s" % (seg["x"], seg["w"], "" if seg.get("pip") is None else "_p%d" % seg["pip"])
+    return MARK + "_" + "".join(c if c.isalnum() else "_" for c in t.lower()) + "_" + where
+
+
+def row_images(w):
+    _, _, bw, bh = w["box"]
+    seg = w["seg"]
+    on = "seg_%s_%dx%d_%d.png" % (seg_name(seg), bw, bh, w["above"])
+    off = "seg_off_%dx%d.png" % (bw, bh)
     if not have(on):
-        im = clear_image(w, h)
-        mark(im, 0, h)
+        im = clear_image(bw, bh)
+        segment(im, seg, w["above"], w["pitch"])
         save(im, on)
-        save(clear_image(w, h), off)
+    if not have(off):
+        save(clear_image(bw, bh), off)
     return on, off
 
 
-def flip_images(w, pitch, rows):
-    """A two-position switch as one button: the mark sits on the row of the value it shows (rows: [row of 0, row of 1])."""
+def flip_images(w):
+    """A two-position switch as one button: the filled segment sits on the row of the value it shows."""
+    _, _, bw, bh = w["box"]
     names = []
     for v in (1, 0):
-        name = "flip_%dx%d_%d.png" % (w, pitch, rows[v])
+        seg, row = w["segs"][v], w["rows"][v]
+        name = "flip_%s_%dx%d_%d.png" % (seg_name(seg), bw, bh, row)
         if not have(name):
-            im = clear_image(w, pitch * 2)
-            mark(im, pitch * rows[v], pitch * (rows[v] + 1))
+            im = clear_image(bw, bh)
+            segment(im, seg, w["spare"] + w["pitch"] * row, w["pitch"])
             save(im, name)
         names.append(name)
     return names
@@ -832,10 +792,10 @@ def widget_entries(widgets, hide):
             kids.append(entry(key + " toggle", "Image", {"version": 2, "imageType": "FilmStrip", "colour": "0", "image": name,
                                                          "numFrames": len(frames), "handleName": "Data"}, B(*b), P(key), ind=hide))
         elif kind == "flip":
-            on, off = flip_images(b[2], w["pitch"], w["rows"])
+            on, off = flip_images(w)
             kids.append(button(key, 1, on, off, B(*b), 1, P(key), hide))
         elif kind == "row":
-            on, off = row_images(b[2], b[3])
+            on, off = row_images(w)
             kids.append(button(key, w["bid"], on, off, B(*b), w["n"], P(key), hide))
         elif kind == "switch":
             names = []
@@ -905,87 +865,3 @@ def tab(p):
     return {"version": 1, "tabName": p.name, "fnKeyIndex": p.fn, "fnKeySubIndex": 0,
             "componentDefinition": component(kids, background=bg("ffb4b8bc")),
             "qlinkBoundsData": [B(r[0], r[1], r[2] - r[0], r[3] - r[1]) for r in rects]}
-
-
-def preview(p, qlinks=False, kb=False, values=None):
-    values = values or {}
-    img = Image.open(os.path.join(OUT, "page_%s.png" % p.name.lower())).convert("RGBA")
-    d = ImageDraw.Draw(img)
-    tf = ImageFont.truetype(os.path.join(FONTS, "TitilliumWeb-SemiBold.ttf"), 13)
-    for k in p.kids[1:]:
-        if ("IndexedEnabling/1/2" in str(k["bounds"].get("additionalInvalidatingHandles", ""))) != kb:
-            continue
-        cd, (x, y, w, h) = k["componentData"], [int(v) for v in k["bounds"]["bounds"].split()]
-        remap = k["handle remapping"]["map"]
-        key = IDS[int(remap[0]["value"].split()[-1])] if remap else None
-        v = values.get(key, default01(key)) if key else 0.0
-        typ, data = cd["type"], cd["data"]
-        if typ.startswith("ctl_"):
-            sd = DEFS[typ]["componentsData"][1]["componentData"]["data"]
-            strip = Image.open(os.path.join(OUT, sd["filmStrip"])).convert("RGBA")
-            fr = int(round(v * (sd["numFrames"] - 1)))
-            img.alpha_composite(strip.crop((0, fr * h, w, fr * h + h)), (x, y))
-        elif typ == "Button":
-            n = max(data["numButtonsInGroup"], 2)
-            cur = int(round(v * (n - 1)))
-            img.alpha_composite(Image.open(os.path.join(OUT, data["onImage" if cur == data["buttonId"] else "offImage"])).convert("RGBA"), (x, y))
-        elif typ == "Image":
-            im = Image.open(os.path.join(OUT, data["image"])).convert("RGBA")
-            if data.get("imageType") == "FilmStrip":
-                fr = int(round(v * (data["numFrames"] - 1)))
-                im = im.crop((0, fr * h, w, fr * h + h))
-            img.alpha_composite(im, (x, y))
-        elif typ == "Label":
-            if kb:
-                d.text((x + 6, y + h / 2), "Easel Voice_", font=ImageFont.truetype(os.path.join(FONTS, "TitilliumWeb-SemiBold.ttf"), 28),
-                       fill=(127, 176, 255), anchor="lm")
-            else:
-                ch = CHOICES.get(key)
-                pd = BY_ID[key]
-                t = ch[int(round(v * (len(ch) - 1)))] if ch else "%.1f" % (pd["lo"] + v * (pd["hi"] - pd["lo"]))
-                d.text((x + w / 2, y + h / 2), t, font=tf, fill=(127, 176, 255), anchor="mm")
-    if qlinks:
-        for r in p.rects:
-            d.rectangle(r, outline=(232, 60, 60), width=2)
-    return img
-
-
-def main():
-    os.makedirs(WORK, exist_ok=True)
-    pages = [page_sound(), page_time(), page_patch(), page_perform()]
-    render(pages)
-    if os.path.isdir(OUT):
-        shutil.rmtree(OUT)
-    os.makedirs(OUT)
-    tabs = [tab(p) for p in pages]
-    maps = []
-    for p in pages:
-        q = {"Q-Link %d" % n: -1 for n in range(1, 17)}
-        for gi, keys in enumerate(p.qrows):
-            for i, key in enumerate(keys):
-                q["Q-Link %d" % (13 - 4 * gi + i)] = IDS.index(key)
-        maps.append({"Tab": p.fn + 1, "SubTab": 1, "Bank Direction": "RowTopDown", "Q-Links": q})
-    defs = [{"key": "knob overlay", "value": overlay_def()}] + [{"key": k, "value": v} for k, v in DEFS.items()]
-    repl = [{"key": P(k), "value": v} for k, v in CHOICES.items()]
-    tui = {"pageData": {"version": 1, "componentDefinitions": {"version": 2, "importFiles": [], "localComponentDefinitions": defs},
-                        "replacementStrings": repl, "info": {"version": 1, "type": "CompleteDescription"}, "tabs": tabs}}
-    open(os.path.join(OUT, "TUI.json"), "w").write(dump(tui) + "\n")
-    ql = {"version": 4, "info": {"version": 1, "type": "CompleteDescription"},
-          "Screen Mode Q-Links": {"version": 4, "map": maps}, "Program Mode Q-Links": {"Q-Link %d" % n: -1 for n in range(1, 17)}}
-    open(os.path.join(OUT, "Q-Links.json"), "w").write(dump(ql) + "\n")
-    names = [f.lower() for f in os.listdir(OUT)]
-    assert len(names) == len(set(names)), "file names clash on a case-insensitive drive"
-    if "--preview" in sys.argv:
-        os.makedirs(PREVIEW, exist_ok=True)
-        # the patch page is shown with FIG21's cords, so the plugs can be judged
-        from factory import BANK, full
-        demo = {k: 1.0 for k, v in full(*next((b[2], b[3]) for b in BANK if b[1] == "FIG21 Auto Easel")).items() if k.startswith("pin_") and v == "On"}
-        for p in pages:
-            preview(p, values=demo if p.name == "PATCH" else None).convert("RGB").save(os.path.join(PREVIEW, p.name.lower() + ".png"))
-            preview(p, qlinks=True).convert("RGB").save(os.path.join(PREVIEW, p.name.lower() + "-qlinks.png"))
-        preview(pages[0], kb=True).convert("RGB").save(os.path.join(PREVIEW, "keyboard.png"))
-    print("wrote %s: %d tabs, %d files, %d KB" % (OUT, len(tabs), len(names), sum(os.path.getsize(os.path.join(OUT, f)) for f in os.listdir(OUT)) // 1024))
-
-
-if __name__ == "__main__":
-    main()

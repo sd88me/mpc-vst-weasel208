@@ -121,12 +121,12 @@ for k in KB_IDS:
 
 # ---- Beta 2 (--patch): one scrolling panel with real cables. A pin's value then says which of the source's jacks the cord is in,
 # and the touch pad and the drawn cords have parameters of their own (appended).
-PATCH = "--patch" in sys.argv or os.environ.get("W208_PATCH") == "1"
+
 PATCH_LOCAL = set()
 
 
 def _patch_params():
-    colours, pool, chunks, held = 6, 128, 8, 32      # as tools/patch_layout.py
+    colours, pool, chunks, held = 6, 128, 8, 12      # as tools/patch_layout.py
     for p in P:
         if p["id"].startswith("pin_"):
             p["choices"] = ["Off", "1", "2", "3", "4", "5"]
@@ -177,16 +177,35 @@ def _patch_params():
 
 
 def _patch_hints():                              # what the screen shows while a cord is being made
-    L("ring_in", "Ring Inputs", 6)
-    L("ring_out", "Ring Outputs", 6)
     L("hover", "Over A Jack")
     L("edge_l", "Left Edge")
     L("edge_r", "Right Edge")
+    for i in range(14):                          # rings on the jacks that can take the cord: pucks, as patch_layout.RINGS
+        for axis in "xy":
+            F("rg%02d%s" % (i, axis), "Ring %d %s" % (i + 1, axis.upper()), 0.0, 1.0, 0.0, "", 3, auto=False)
+            PATCH_LOCAL.add("rg%02d%s" % (i, axis))
+    for i in range(14):
+        L("rv%02d" % i, "Ring %d Colour" % (i + 1), 6)
+    for i in range(16):                          # PANEL's Q-Links: the plugin points them at what is on screen
+        F("q%02d" % (i + 1), "Q-Link %d" % (i + 1), 0.0, 1.0, 0.0, "", 3, auto=False)
+        PATCH_LOCAL.add("q%02d" % (i + 1))
+    L("qfocus", "Q-Link Section", 7)             # a tap on a section's title: 1 .. 7
+    def puck(id, name):
+        F(id, name, 0.0, 1.0, 0.0, "", 3, auto=False)
+        PATCH_LOCAL.add(id)
+    for i in range(16):                          # the Q-Link numbers on the controls, and the section's corners
+        puck("qb%02dx" % i, "Badge %d X" % (i + 1))
+        puck("qb%02dy" % i, "Badge %d Y" % (i + 1))
+    for i in range(16):
+        L("qv%02d" % i, "Badge %d" % (i + 1))
+    for i in range(4):
+        puck("qc%dx" % i, "Corner %d X" % (i + 1))
+        puck("qc%dy" % i, "Corner %d Y" % (i + 1))
+    L("qcv", "Corners")
 
 
-if PATCH:
-    _patch_params()
-    _patch_hints()
+_patch_params()
+_patch_hints()
 
 IDS = [p["id"] for p in P]
 BY_ID = {p["id"]: p for p in P}
@@ -231,24 +250,17 @@ def header():
 
 
 if __name__ == "__main__":
-    if PATCH:       # Beta 2: its own header, into the staged sources (no lock: not released)
-        out = sys.argv[sys.argv.index("--patch") + 1]
-        open(os.path.join(out, "params_gen.h"), "w").write(header())
-        sys.path.insert(0, os.path.join(ROOT, "tools"))
-        sys.modules["params"] = sys.modules[__name__]
-        import patch_layout
-        open(os.path.join(out, "patch_layout_gen.h"), "w").write(patch_layout.header())
-        print("params (patch): %d" % len(IDS))
-        sys.exit(0)
-
     lock = os.path.join(ROOT, "params.lock")
     if "--lock" in sys.argv or not os.path.exists(lock):
-        open(lock, "w").write("# VST parameter order, frozen: append only.\n" + "\n".join(IDS) + "\n")
+        open(lock, "w").write("# VST parameter order, frozen once released: append only.\n" + "\n".join(IDS) + "\n")
     have = [l for l in open(lock).read().split("\n") if l.strip() and not l.startswith("#")]
     if IDS != have:
-        sys.exit("params.lock: the parameter list differs (append only; new ids go at the end of both)")
-    path = os.path.join(ROOT, "src", "params_gen.h")
-    text = header()
-    if not os.path.exists(path) or open(path).read() != text:
-        open(path, "w").write(text)
+        sys.exit("params.lock: the parameter list differs (append only; --lock before the first release)")
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    sys.modules["params"] = sys.modules[__name__]
+    import patch_layout
+    for name, text in (("params_gen.h", header()), ("patch_layout_gen.h", patch_layout.header())):
+        path = os.path.join(ROOT, "src", name)
+        if not os.path.exists(path) or open(path).read() != text:
+            open(path, "w").write(text)
     print("params: %d" % len(IDS))

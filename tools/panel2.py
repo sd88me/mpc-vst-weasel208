@@ -2,10 +2,9 @@
 """Beta 2's skin: the whole instrument on one panel, three scroll positions, banana jacks where the real panel has them and cords
 drawn between them (ModularMPC's way: a touch pad under the controls, cords as chains of small pucks the plugin places).
 Built on tools/make_tui.py's printing, parts and widgets; PERFORM is the same page as Beta 1's.
-    python3 tools/panel2.py <stage folder> [--preview]     (build-sdk.sh beta2 runs it)"""
+    python3 tools/panel2.py <stage folder> [--preview]     (build-sdk.sh runs it)"""
 import os, shutil, sys
 
-os.environ["W208_PATCH"] = "1"
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np
 from PIL import Image, ImageDraw
@@ -14,9 +13,8 @@ import patch_layout as pl
 from params import DESTS, IDS, ROOT, SRCS
 
 STAGE = os.path.abspath(sys.argv[1])
-BASE_RENDER = mt.RENDER
 mt.OUT = os.path.join(STAGE, "skins")
-mt.WORK = os.path.join(ROOT, "build", "skin2")
+mt.WORK = os.path.join(ROOT, "build", "skin")
 mt.RENDER = os.path.join(mt.WORK, "render")
 H, HEAD, W = pl.PAGE_H, pl.HEAD, pl.PAGE_W
 P, B, T6, TIMES, BLUE = mt.P, mt.B, mt.T6, mt.TIMES, mt.BLUE
@@ -34,136 +32,250 @@ SOURCE_NAMES = {"seq": "sequencer", "env": "envelope", "pulser": "pulser", "rnd1
 
 def keep(p, text, x, y, size, align="c"):
     """A label that names a jack: printed, and left lit in patch mode."""
-    w = p.ink.text(text, x, y, size, align)
+    w = p.ink.text(text, x, y, size, align, track=0.9 if text == text.upper() else 0.0)
     x0 = x - w / 2 if align == "c" else x
     p.keep.append((x0 - 5, y - size * 0.75, x0 + w + 5, y + size * 0.75))
 
 
-def pair(p, cv_key, key, cx, colour, name, labels, top=350, length=140):
-    p.slider(cv_key, cx - 42, colour, top, length)
-    p.slider(key, cx + 42, colour, top, length)
-    p.scale(cx - 33, cx + 33, top, length, labels)
-    p.ink.line(cx - 42, top + length + 20, cx - 42, 544 - 4, 1.6)      # the processing slider's way in: its jack
-    p.ink.arrow(cx - 42, top + length + 23)
-    keep(p, name, cx + 20, top + length + 34, 14)
+CY1, CY2 = 130, 232                  # the switches' two rows
+R1, R2 = 190, 300                    # the rules under them
+TY1, TY2 = 179, 287                  # their captions
+SL_TOP, SL_LEN = 324, 150            # one bank of sliders, one height, all across the panel
+SL_NAME, BAND = 498, 508             # their names, and the rule over the jacks
+
+
+def pair(p, cv_key, key, cx, colour, name, labels):
+    p.slider(cv_key, cx - 42, colour, SL_TOP, SL_LEN)
+    p.slider(key, cx + 42, colour, SL_TOP, SL_LEN)
+    p.scales.append((cx, labels))
+    p.ink.line(cx - 42, SL_TOP + SL_LEN + 20, cx - 42, 544 - 4, 1.6)      # the processing slider's way in: its jack
+    p.ink.arrow(cx - 42, SL_TOP + SL_LEN + 22)
+    keep(p, name, cx + 20, SL_NAME, mt.CAP)
+
+
+def scale_lines(p, x_end):
+    """The instrument's ruled scale: eleven lines running across the whole bank, broken at the slots and the numbers."""
+    ink = p.ink
+    slots = [s["x"] for s in p.slots]
+    for i in range(11):
+        y = SL_TOP + SL_LEN * i / 10
+        gaps = [(x - 15, x + 15) for x in slots]
+        if i % 2 == 0:
+            for cx, labels in p.scales:
+                t = labels[i // 2]
+                tw = ink.width(t, 12)
+                ink.text(t, cx, y + 1, 12)
+                gaps.append((cx - tw / 2 - 4, cx + tw / 2 + 4))
+        at = 46
+        for a, b in sorted(gaps) + [(x_end, x_end)]:
+            if a - at > 3:
+                ink.line(at, y, a, y, 1.4 if i % 2 == 0 else 1.0)
+            at = max(at, b)
+
+
+def lever(p, key, cx, cy, colour, frames):
+    p.w.append({"kind": "toggle", "key": key, "box": (cx - mt.TBOX[0] // 2, int(cy - mt.TBOX[1] / 2), *mt.TBOX), "colour": colour,
+                "frames": frames})
+
+
+def choice(p, key, bid, n, box, text, tx, pip=None):
+    """A tap area for one position of a switch whose legend is placed by hand; (tx, box's middle) is where the word is centred."""
+    x, y, w, h = box
+    tw = int(round(p.ink.width(text, 14)))
+    seg = {"text": text, "x": int(tx - tw / 2) - x, "w": tw}
+    if pip is not None:
+        seg["pip"] = int(pip) - x
+    p.w.append({"kind": "row", "key": key, "box": box, "bid": bid, "n": n, "pitch": h, "above": 0, "seg": seg})
+
+
+def legend(p, text, x, y):
+    p.ink.text(text, x, y + 1, 14)
+
+
+PIECE_X = (0, 960, 1720)
 
 
 def panel():
     p = mt.Page("PANEL", 0, pl.PANEL_W)
     ink = p.ink
-    p.keep = []
+    p.keep, p.scales = [], []
     y0, y1 = HEAD + 4, HEAD + 28
     ink.line(2, y0, pl.PANEL_W - 2, y0)
     ink.line(2, y1, pl.PANEL_W - 2, y1)
     ink.line(2, H - 2, pl.PANEL_W - 2, H - 2)
     for t, a, b in pl.SECTIONS:
-        ink.spaced(t, a, b, (y0 + y1) / 2 + 1, 13)
-        ink.line(max(a, 2), y0, max(a, 2), H - 2)
+        ink.spaced(t, a, b, (y0 + y1) / 2 + 1, 12.5, upright=True, track=1.5)
+        ink.line(max(a, 2), y0, max(a, 2), H - 2 if a in (0, 2760) else BAND)
     ink.line(pl.PANEL_W - 2, y0, pl.PANEL_W - 2, H - 2)
-    # ---- sequential voltage source, the keyboard's signals, random voltage
-    p.toggle("seq_trig", 44, 144, "blue", [("keyboard", 0), ("pulser", 1), ("off", 2)], None)
-    ink.text("TRIGGER SOURCE", 26, 207, 12, "l")
-    p.toggle("stages", 230, 144, "blue", [("3", 0), ("4", 1), ("5", 2)], None, lw=52)
-    ink.text("STAGES", 212, 207, 12, "l")
+    # ---- sequential voltage source
+    p.toggle("seq_trig", 54, CY1, "blue", [("keyboard", 0), ("pulser", 1), ("off", 2)], "TRIGGER SOURCE", title_y=TY1)
+    p.toggle("stages", 262, CY1, "blue", [("3", 0), ("4", 1), ("5", 2)], "STAGES", lw=48, title_y=TY1)
     xs = [78 + 90 * i for i in range(5)]
-    p.lamp("lamp_seq", 0, 0, [(x, 226) for x in xs], 5)
+    p.lamp("lamp_seq", 0, 0, [(x + 34, CY2 + 20) for x in xs], 5)
     for i, x in enumerate(xs):
-        p.switch("seq_p%d" % (i + 1), x + 6, 272, "blue", str(i + 1))
-        p.slider("seq_v%d" % (i + 1), x, "blue", 340, 132)
-        if i:
-            for k in range(11):
-                ink.line(x - 62, 340 + 13.2 * k, x - 28, 340 + 13.2 * k, 1.4 if k % 2 == 0 else 1.0)
+        p.switch("seq_p%d" % (i + 1), x + 6, CY2, "blue", str(i + 1))
+        p.slider("seq_v%d" % (i + 1), x, "blue", SL_TOP, SL_LEN)
+    ink.caption("PULSE SEQUENCE", 250, TY2, mt.CAP)
     for k, t in enumerate(T6):
-        ink.text(t, 30, 340 + 26.4 * k + 1, 12)
-    ink.spaced("OUTPUT VOLTAGE LEVELS", 40, 460, 502, 13)
-    ink.line(2, 516, 480, 516)
-    keep(p, "SIGNALS FROM KEYBOARD", 160, 526, 11)
+        ink.text(t, 30, SL_TOP + SL_LEN * k / 5 + 1, 13)
+    ink.spaced("OUTPUT VOLTAGE LEVELS", 44, 460, SL_NAME, mt.CAP)
+    # ---- the keyboard's signals and random voltage: two boxes in the jack band
+    for t, a, b in (("SIGNALS FROM KEYBOARD", 2, 312), ("RANDOM VOLTAGE", 312, 480)):
+        ink.spaced(t, a, b, BAND + 11, 11, upright=True, track=1.2)
+        p.keep.append((a + 8, BAND + 3, b - 8, BAND + 19))
+    ink.line(2, BAND + 21, 480, BAND + 21, 1.4)
+    ink.line(312, BAND, 312, H - 2, 1.4)
+    ink.line(480, BAND, 480, H - 2, 1.4)
     for key, t in (("key", "voltage"), ("pres", "pressure"), ("portain", "porta in"), ("porta", "porta out"), ("preset", "preset v.")):
         x, y = pl.DEST_AT[key] if key in pl.DEST_AT else pl.SRC_AT[key][-1]
-        keep(p, t, x, y + 33, 10.5)
-    ink.line(312, 516, 312, H - 2)
-    p.toggle("rnd_trig", 342, 572, "white", [("keyboard", 0), ("pulser", 1), ("off", 2)], None)
-    ink.text("RANDOM", 442, 560, 11)
-    ink.text("TRIGGER", 442, 576, 11)
+        keep(p, t, x, y + 33, 12)
+    p.toggle("rnd_trig", 340, 566, "white", [("keyboard", 0), ("pulser", 1), ("off", 2)], None)
+    ink.caption("TRIGGER SOURCE", 396, 615, 13)
     # ---- envelope
-    p.toggle("env_trig", 510, 144, "orange", [("keyboard", 0), ("pulser", 1), ("sequencer", 2)], None)
-    ink.text("TRIGGER SOURCE", 492, 207, 12, "l")
-    p.toggle("env_mode", 694, 144, "orange", [("sustained", 0), ("transient", 1), ("off", 2)], None)
-    ink.text("MODE SELECT", 676, 207, 12, "l")
-    p.lamp("lamp_env", 0, 0, [(870, 144)], 2)
+    p.toggle("env_trig", 522, CY1, "orange", [("keyboard", 0), ("pulser", 1), ("sequencer", 2)], "TRIGGER SOURCE", title_y=TY1)
+    p.toggle("env_mode", 736, CY1, "orange", [("sustained", 0), ("transient", 1), ("off", 2)], "MODE SELECT", title_y=TY1)
+    p.lamp("lamp_env", 0, 0, [(890, CY1)], 2)
     for key, x, name in (("att", 540, "attack"), ("dur", 650, "duration"), ("dec", 760, "decay")):
-        p.slider(key, x, "orange", 252, 222)
-        keep(p, name, x, 502, 13)
-        p.knob(key + "_cv", x, 592, 38, "teal")
-        ink.text("amount", x + 44, 592, 9.5)
-    p.scale(550, 640, 252, 222, TIMES)
-    p.scale(660, 750, 252, 222, TIMES)
+        p.knob(key + "_cv", x, CY2, 46, "teal")
+        for i in range(11):
+            ink.dot(*mt.polar(x, CY2, 30, -150 + 30 * i), 1.5)
+        p.slider(key, x, "orange", SL_TOP, SL_LEN)
+        keep(p, name, x, SL_NAME, 14)
+    ink.caption("C.V. AMOUNT", 650, TY2, mt.CAP)
+    p.scales += [(595, TIMES), (705, TIMES)]
     # ---- pulser
-    p.toggle("pul_trig", 968, 144, "yellow", [("keyboard", 0), ("self", 1), ("sequencer", 2)], None)
-    ink.text("TRIGGER", 950, 207, 12, "l")
-    p.toggle("pul_mode", 1130, 134, "yellow", [("triggered", 0), ("off", 1)], None)
-    p.push("pul_one", 1130, 208, "one")
-    p.knob("pul_sync", 984, 266, 52, "teal", None, strip="sync")
+    p.toggle("pul_trig", 968, CY1, "yellow", [("keyboard", 0), ("self", 1), ("sequencer", 2)], "TRIGGER", title_y=TY1)
+    cx = 1128                                    # MODE: triggered, off, and "one" as on the instrument (a push, not a position)
+    lever(p, "pul_mode", cx, CY1, "yellow", [0, 1])
+    for k, t in enumerate(("triggered", "off", "one")):
+        y = CY1 + 25 * (k - 1)
+        tw = ink.width(t, 14)
+        legend(p, t, cx + 24 + tw / 2, y)
+        box = (cx - 22, y - 12 - (7 if k == 0 else 0), 112, 25 + (7 if k != 1 else 0))
+        if k < 2:
+            seg = {"text": t, "x": 46, "w": int(round(tw))}
+            p.w.append({"kind": "row", "key": "pul_mode", "box": box, "bid": k, "n": 2, "pitch": 25, "above": 7 if k == 0 else 0, "seg": seg})
+        else:
+            p.w.append({"kind": "row", "key": "pul_one", "box": box, "bid": 1, "n": 1, "pitch": 25, "above": 0,
+                        "seg": {"text": t, "x": 46, "w": int(round(tw))}})
+    ink.caption("MODE", cx + 30, TY1, mt.CAP)
+    p.lamp("lamp_pul", 0, 0, [(1250, CY1)], 2)
+    p.knob("pul_sync", 1064, CY2 - 2, 52, "teal", None, strip="sync")
     for i in range(8):
-        ink.dot(*mt.polar(984, 266, 31, mt.SYNC_ANGLES[i]), 1.7)
-    ink.text("SYNC", 1032, 266, 12, "l")
-    p.holes.append({"kind": "lcd", "x": 1078, "y": 255, "w": 58, "h": 22})
-    p.w.append({"kind": "value", "key": "pul_sync", "box": (1078, 255, 58, 22)})
-    p.lamp("lamp_pul", 0, 0, [(1240, 266)], 2)
+        ink.dot(*mt.polar(1064, CY2 - 2, 31, mt.SYNC_ANGLES[i]), 1.7)
+    p.holes.append({"kind": "lcd", "x": 1116, "y": CY2 - 13, "w": 58, "h": 22})
+    p.w.append({"kind": "value", "key": "pul_sync", "box": (1116, CY2 - 13, 58, 22)})
+    ink.caption("SYNC", 1110, TY2, mt.CAP)
     pair(p, "per_cv", "per", 1090, "yellow", "PERIOD", TIMES)
     # ---- modulation oscillator
-    p.toggle("mod_kbd", 1310, 142, "blue", [("in", 0), ("out", 1)], None)
-    ink.text("KEYBOARD", 1292, 202, 12, "l")
-    p.toggle("mod_wave", 1430, 144, "blue", [("g:saw", 0), ("g:square", 1), ("g:tri", 2)], None)
-    ink.text("WAVESHAPE", 1412, 207, 12, "l")
-    p.knob("mod_fine", 1620, 146, 56, "teal", "fine tuning")
-    p.toggle("mod_mode", 1310, 264, "blue", [("balanced external", 0), ("a. m. oscillator", 1), ("f. m. oscillator", 2)], None, lw=160)
-    ink.text("MODULATION", 1540, 264, 12, "l")
+    p.toggle("mod_kbd", 1326, CY1, "blue", [("in", 0), ("out", 1)], "KEYBOARD", lw=48, title_y=TY1)
+    p.toggle("mod_wave", 1556, CY1, "blue", [("g:saw", 0), ("g:square", 1), ("g:tri", 2)], "WAVESHAPE", lw=60, title_y=TY1)
+    p.toggle("mod_mode", 1366, CY2, "blue", [("balanced external", 0), ("a. m. oscillator", 1), ("f. m. oscillator", 2)], "MODULATION",
+             title_y=TY2)
+    p.knob("mod_fine", 1652, CY2 - 14, 50, "teal", None)
+    ink.text("fine", 1652, CY2 + 28, 13)
+    ink.text("tuning", 1652, CY2 + 44, 13)
     pair(p, "idx_cv", "idx", 1370, "blue", "INDEX", ["1.0", ".8", ".6", ".4", ".2", "0"])
     pair(p, "frq_cv", "frq", 1560, "blue", "FREQUENCY", ["50", "16", "5", "1.6", ".5", ".16"])
     # ---- complex oscillator
-    p.toggle("cmp_kbd", 1752, 142, "orange", [("in", 0), ("out", 1)], None)
-    ink.text("KEYBOARD", 1734, 202, 12, "l")
-    p.toggle("cmp_sign", 1752, 266, "orange", [("–", 1), ("+", 0)], None, lw=34)
-    ink.text("sign", 1752, 320, 12)
-    p.knob("cmp_fine", 1866, 262, 56, "red", "fine tuning")
-    p.knob("waveshape", 1990, 154, 72, "red", None, ring=["", "2", "4", "6", "8", "10"])
-    mt.glyph(ink, "sine", 1944, 204, 22, 12)
-    ink.text("waveshape", 1992, 226, 12.5)
-    p.toggle("wave_sel", 2100, 156, "orange", [("g:spike", 0), ("g:square", 1), ("g:tri", 2)], None)
+    p.toggle("cmp_kbd", 1776, CY1, "orange", [("in", 0), ("out", 1)], "KEYBOARD", lw=48, title_y=TY1)
+    p.toggle("cmp_sign", 1776, CY2, "orange", [("–", 1), ("+", 0)], "sign", lw=48, title_y=TY2)
+    p.knob("cmp_fine", 1912, CY2 - 14, 50, "red", None)
+    ink.text("fine", 1912, CY2 + 28, 13)
+    ink.text("tuning", 1912, CY2 + 44, 13)
+    p.knob("waveshape", 2104, 134, 66, "red", None, ring=["", "2", "4", "6", "8", "10"])
+    mt.glyph(ink, "sine", 2052, 180, 24, 12)
+    p.toggle("wave_sel", 2080, CY2, "orange", [("g:spike", 0), ("g:square", 1), ("g:tri", 2)], "waveshape", lw=60, title_y=TY2)
+    bend = [(2166, 174), (2165, 189), (2159, 201), (2149, 210)]
+    ink.poly(bend, 1.6)
+    ink.head(2144, 214, -1, 0.8, 8)
     pair(p, "pitch_cv", "pitch", 1830, "orange", "PITCH", ["1760", "880", "440", "220", "110", "55"])
     pair(p, "tim_cv", "tim", 2070, "orange", "TIMBRE", T6)
-    # ---- dual lopass gate, inverter
-    ink.text("SIGNAL ROUTING", 2236, 142, 12.5, "l")
-    ink.line(2236, 154, 2344, 154, 1.4)
-    p.toggle("routing", 2380, 142, "black", [("from mod. osc.", 0), ("preamp", 1), ("series", 2)], None, lw=114)
-    ink.text("gate A", 2238, 208, 12.5, "l")
-    ink.text("gate B", 2400, 208, 12.5, "l")
-    p.toggle("g1_mode", 2264, 266, "black", [("lowpass", 0), ("combination", 1), ("v. c. amp", 2)], None, lw=94, size=12)
-    p.toggle("g2_mode", 2426, 266, "black", [("lowpass", 0), ("combination", 1), ("v. c. amp", 2)], None, lw=94, size=12)
-    ink.line(2568, y1, 2568, 232)
-    ink.line(2568, 232, 2760, 232)
-    keep(p, "INVERTER", 2662, 100, 12)
-    ink.line(2634, 150, 2686, 150, 1.6)
-    ink.line(2680, 144, 2686, 150, 1.6)
-    ink.line(2680, 156, 2686, 150, 1.6)
-    keep(p, "in", 2610, 188, 12)
-    keep(p, "out", 2710, 188, 12)
+    # ---- dual lopass gate: the signal's way through it, drawn as on the instrument
+    tx, ty, ya = 2440, 124, 163
+    lever(p, "routing", tx, ty, "black", [0, 1, 2])
+    legend(p, "from mod. osc.", 2316, ty - 13)
+    ink.dashes([(2232, ty), (tx - 27, ty)])
+    ink.head(tx - 22, ty, 1, 0)
+    legend(p, "preamp", tx, 89)
+    ink.dashes([(tx, 98), (tx, 100)])
+    ink.head(tx, 106, 0, 1)
+    legend(p, "series", tx + 48, 147)
+    ink.dashes([(tx, ya), (tx, 150)])
+    ink.head(tx, 144, 0, -1)
+    choice(p, "routing", 0, 3, (2252, ty - 28, tx - 22 - 2252, 40), "from mod. osc.", 2316)
+    choice(p, "routing", 1, 3, (tx - 36, 78, 72, 28), "preamp", tx)
+    choice(p, "routing", 2, 3, (tx + 20, 133, 60, 28), "series", tx + 48)
+    ink.dashes([(tx + 22, ty), (2762, ty), (2786, 134), (2820, 143), (2894, 147)])      # gate B on to channel B
+    ink.head(2897, 147, 1, 0.05)
+    ink.dashes([(2232, ya), (2752, ya), (2778, 170), (2796, 192), (2808, 200)])         # gate A on to channel A
+    ink.head(2812, 203, 1, 0.8)
+    for gx, gy, name in ((2316, ya, "A"), (2580, ty, "B")):
+        tri = [(gx - 18, gy - 15), (gx + 20, gy), (gx - 18, gy + 15), (gx - 18, gy - 15)]
+        ink.d.polygon([(x * mt.S, y * mt.S) for x, y in tri], fill=(206, 209, 214, 255))
+        ink.poly(tri, 1.8)
+        ink.text(name, gx - 6, gy + 1, 12)
+    ink.caption("SIGNAL ROUTING", 2630, 180, mt.CAP)
+    # one MODE SELECT legend between the two gates' switches, a pip on each side showing that gate's setting
+    ga, gb, mid = 2258, 2530, 2394
+    for key, x in (("g1_mode", ga), ("g2_mode", gb)):
+        lever(p, key, x, CY2, "black", [0, 1, 2])
+    for k, t in enumerate(("lowpass filter", "combination", "voltage controlled amp")):
+        y = CY2 + 25 * (k - 1)
+        legend(p, t, mid, y)
+        tw = ink.width(t, 14)
+        above, below = (7 if k == 0 else 0), (7 if k == 2 else 0)
+        box_y, box_h = y - 12 - above, 25 + above + below
+        choice(p, "g1_mode", k, 3, (ga - 24, box_y, mid - ga + 24, box_h), t, mid, pip=mid - tw / 2 - 10)
+        choice(p, "g2_mode", k, 3, (mid, box_y, gb + 24 - mid, box_h), t, mid, pip=mid + tw / 2 + 10)
+    ink.caption("MODE SELECT", mid, TY2, mt.CAP)
+    ink.text("A", ga, TY2, 13)
+    ink.text("B", gb, TY2, 13)
+    ink.spaced("INVERTER", 2566, 2760, R1 + 13, 11, upright=True, track=1.4)
+    p.keep.append((2610, R1 + 4, 2716, R1 + 22))
+    ink.line(2636, 245, 2682, 245, 1.6)
+    ink.head(2688, 245, 1, 0)
+    keep(p, "in", 2610, 282, 13)
+    keep(p, "out", 2710, 282, 13)
     pair(p, "g1_cv", "g1", 2390, "black", "LEVEL A", T6)
     pair(p, "g2_cv", "g2", 2580, "black", "LEVEL B", T6)
     # ---- output
-    keep(p, "mod c.v. out", 2880, 148, 11)
-    p.knob("chan_b", 2830, 214, 58, "teal", "channel B", ring="dots")
-    p.knob("chan_a", 2936, 290, 58, "teal", "channel A", ring="dots")
-    p.knob("reverb", 2830, 366, 58, "teal", "reverberation", ring="dots")
-    p.knob("volume", 2880, 502, 100, "red", None, ring=[str(i) for i in range(11)])
-    ink.spaced("OUTPUT LEVEL", 2760, 3000, 602, 13)
+    keep(p, "mod c.v. out", 2864, 105, 12)
+    p.knob("chan_b", 2935, 146, 58, "teal", None, ring="dots")
+    p.knob("chan_a", 2842, 220, 58, "teal", None, ring="dots")
+    ink.text("channel B", 2940, 204, 13)
+    ink.text("channel A", 2940, 230, 13)
+    ink.poly([(2760, 279), (2856, 279), (2866, 276), (2886, 261), (2896, 258), (2998, 258)])
+    p.knob("reverb", 2928, 322, 58, "teal", None, ring="dots")
+    for k, t in enumerate(("REVER-", "BERATION", "LEVEL")):
+        ink.text(t, 2822, 303 + 20 * k, mt.CAP, track=1.0)
+    ink.poly([(2760, 372), (2856, 372), (2866, 375), (2886, 389), (2896, 392), (2998, 392)])
+    vx, vy = 2880, 492
+    p.knob("volume", vx, vy, 104, "red", None)
+    for v in range(11):                                   # the output knob's numbers on bent leader lines
+        if v == 5:
+            continue
+        a = -150 + 30 * v
+        ex, ey = mt.polar(vx, vy, 69, a)
+        side = -1 if v < 5 else 1
+        ink.text(str(v), vx + side * 100, ey + 1, 14)
+        ink.poly([(vx + side * 88, ey), (ex, ey), mt.polar(vx, vy, 57, a)], 1.5)
+    ink.spaced("OUTPUT LEVEL", 2760, 3000, 601, mt.CAP + 1)
+    # ---- ruled cells
+    for y in (R1, R2):
+        ink.line(2, y, 2220 if y == R1 else 2760, y, 1.4)
+    ink.line(2220, R1, 2760, R1, 1.4)
+    ink.line(2, BAND, 2760, BAND, 1.8)
+    for x, a, b in ((196, y1, R1), (698, y1, R1), (1088, y1, R1), (1500, y1, R1), (1990, y1, R2), (2566, R1, R2)):
+        ink.line(x, a, x, b, 1.4)
+    ink.poly([(1594, R1), (1594, R2 - 18), (1591, R2 - 9), (1585, R2 - 3), (1576, R2)], 1.4)     # MODULATION's rounded cell
+    scale_lines(p, 2752)
     # ---- the jacks
     for x, y, d, s, _ in pl.jacks():
         colour = "black" if d >= 0 else mt.SRC_COLOUR[SRCS[s][0]]
         p.holes.append({"kind": "bjack", "x": x, "y": y, "colour": colour if colour in pl.COLOURS else "black"})
         if s >= 0 and SRCS[s][0] in SOURCE_NAMES and (x, y) != pl.SRC_AT["pres"][-1]:
-            keep(p, SOURCE_NAMES[SRCS[s][0]], x, y + 29.5, 10.5)
+            keep(p, SOURCE_NAMES[SRCS[s][0]], x, y + 29.5, 12)
     for x in (14, 466, 1264, 1706, 2206, 2986):
         for y in (97, 612):
             if (x, y) == (1706, 612):       # a jack's name is there
@@ -330,17 +442,34 @@ def edge_image(side):
     return mt.save(im, "edge_%s.png" % side)
 
 
+def badges(kids, hide):
+    """The Q-Links' numbers (a colour a bank) and the corners of the section they are on: pucks the plugin places."""
+    d0, ss = pl.BADGE_D, 4
+    for i in range(16):
+        f = "qbadge_%02d.png" % (i + 1)
+        if not mt.have(f):
+            col = ((255, 196, 40), (120, 214, 90), (90, 196, 255), (255, 140, 196))[i // 4]
+            im = Image.new("RGBA", (d0 * ss, d0 * ss), (0, 0, 0, 0))
+            d = ImageDraw.Draw(im)
+            d.ellipse([ss, ss, d0 * ss - ss, d0 * ss - ss], fill=col + (255,), outline=(16, 18, 26, 255), width=2 * ss)
+            d.text((d0 * ss / 2, d0 * ss / 2 + ss / 2), str(i + 1), font=mt.font(12.5 * ss / mt.S, True), fill=(10, 12, 20), anchor="mm")
+            mt.save(im.resize((d0, d0), Image.LANCZOS), f)
+        kids.append(xypad("q badge %d" % i, P("qb%02dx" % i), P("qb%02dy" % i), f, B(0, 0, W, H),
+                          ["IndexedEnabling/1/2/" + P("qv%02d" % i)] + hide))
+    for n in range(4):
+        c = Image.new("RGBA", (26, 26), (0, 0, 0, 0))
+        x, y = 23 if n & 1 else 2, 23 if n & 2 else 2
+        ImageDraw.Draw(c).line((x, 13, x, y, 13, y), fill=(240, 140, 20, 255), width=4)
+        mt.save(c, "qcorner_%d.png" % n)
+        kids.append(xypad("q corner %d" % n, P("qc%dx" % n), P("qc%dy" % n), "qcorner_%d.png" % n, B(0, 0, W, H),
+                          ["IndexedEnabling/1/2/" + P("qcv")] + hide))
+
+
 def hints(kids, hide):
-    for v, ox in enumerate(pl.VIEWS):
-        for n, (x, y, dest, src, _) in enumerate(pl.jacks()):
-            if not ox <= x < ox + W:
-                continue
-            key = P("ring_in" if dest >= 0 else "ring_out")
-            for c, colour in enumerate(pl.COLOURS):
-                kids.append(image("ring v%d j%d %d" % (v, n, c), ring_image(colour),
-                                  B(x - ox - pl.RING_D // 2, y - pl.RING_D // 2, pl.RING_D, pl.RING_D),
-                                  ["IndexedEnabling/%d/%d/%s" % (c + 1, len(pl.COLOURS) + 1, key),
-                                   "IndexedEnabling/%d/3/%s" % (v, P("view"))] + hide))
+    for i in range(pl.RINGS):
+        for c, colour in enumerate(pl.COLOURS):
+            kids.append(xypad("ring %d %d" % (i, c), P("rg%02dx" % i), P("rg%02dy" % i), ring_image(colour), B(0, 0, W, H),
+                              ["IndexedEnabling/%d/%d/%s" % (c + 1, len(pl.COLOURS) + 1, P("rv%02d" % i))] + hide))
     for side, x in (("l", 0), ("r", W - 34)):
         kids.append(image("edge " + side, edge_image(side), B(x, HEAD, 34, H - HEAD), ["IndexedEnabling/1/2/" + P("edge_" + side)] + hide))
 
@@ -438,6 +567,7 @@ def panel_tab(p, art):
     dots = {c: cord_dot(c) for c in pl.COLOURS}
     per = pl.POOL // pl.CHUNKS
     # Playing: the numbered plugs and a waiting plug lie under the touch pad, and the controls over it.
+    badges(kids, hide)
     tags(kids, hide)
     for c, col in enumerate(pl.COLOURS):
         kids.append(xypad("wait %d" % c, P("drag_x"), P("drag_y"), plug_image(col), page_box,
@@ -463,6 +593,16 @@ def panel_tab(p, art):
         for e in mt.widget_entries(here, [seen(v)] + hide):
             e["componentData"]["name"] += " v%d" % v
             kids.append(e)
+    # a section's title: a tap gives it the Q-Links
+    for s, (_, a, b) in enumerate(pl.SECTIONS):
+        for v, ox in enumerate(pl.VIEWS):
+            x0, x1 = max(a - ox, 0), min(b - ox, W)
+            if x1 - x0 < 60:
+                continue
+            f = "clear_%d.png" % (x1 - x0 - 8)
+            mt.save(Image.new("RGBA", (x1 - x0 - 8, 26), (255, 255, 255, 3)), f)
+            kids.append(mt.button("q section v%d" % v, s + 1, f, f, B(x0 + 4, HEAD, x1 - x0 - 8, 26), len(pl.SECTIONS) + 1,
+                                  P("qfocus"), [seen(v)] + hide))
     # Over the controls: patch mode's dimming, the cords, the plugs again, the cord in hand, and a second touch pad on top of
     # them all, there only while cords are over the panel.
     on_top = ["IndexedEnabling/1/2/" + P("pview")]
@@ -598,48 +738,52 @@ def preview_settings(tab):
 def main():
     p = panel()
     check(p)
-    # the plate is rendered in three 1280-wide pieces
+    # the plate is rendered in three overlapping 1280-wide pieces, cross-faded in the overlaps (parts there are in both)
     pieces = []
     for i in range(3):
         q = mt.Page("PANEL%d" % i, 0)
-        x0 = i * W
+        x0 = PIECE_X[i]
         piece = Image.new("RGBA", (W * mt.S, H * mt.S), BLUE + (0,))
         part = p.ink.im.crop((x0 * mt.S, 0, min((x0 + W) * mt.S, p.ink.im.width), H * mt.S))
         piece.paste(part, (0, 0))
         q.ink.im = piece
-        q.slots = [dict(s, x=s["x"] - x0) for s in p.slots if x0 <= s["x"] < x0 + W]
-        q.holes = [dict(h, x=h["x"] - x0) for h in p.holes if x0 <= h["x"] < x0 + W]
+        q.slots = [dict(s, x=s["x"] - x0) for s in p.slots if x0 - 60 <= s["x"] < x0 + W + 60]      # and the neighbours near the join,
+        q.holes = [dict(h, x=h["x"] - x0) for h in p.holes if x0 - 60 <= h["x"] < x0 + W + 60]      # so their shadows carry across
         pieces.append(q)
     perform = mt.page_perform()
     perform.fn = 1
     os.makedirs(mt.RENDER, exist_ok=True)
-    for f in os.listdir(BASE_RENDER):             # the moving parts are Beta 1's
-        if f.endswith(".png") and not f.startswith("bg_"):
-            shutil.copy2(os.path.join(BASE_RENDER, f), os.path.join(mt.RENDER, f))
-    os.environ["MODE"] = "pages"
+    # the moving parts take the longest and rarely change: rendered when they are not there yet (or MODE=all)
+    os.environ.setdefault("MODE", "pages" if os.path.exists(os.path.join(mt.RENDER, "knob_red_00.png")) else "all")
     mt.render(pieces + [perform])
     if os.path.isdir(mt.OUT):
         shutil.rmtree(mt.OUT)
     os.makedirs(mt.OUT)
-    art = Image.new("RGB", (3 * W, H))
-    for i in range(3):
-        art.paste(mt.plate_art("panel%d" % i, flat=1.0), (i * W, 0))     # fully evened: no seams
+    art = np.zeros((H, pl.PANEL_W, 3), np.float32)
+    for i, x0 in enumerate(PIECE_X):
+        piece = np.asarray(mt.plate_art("panel%d" % i, flat=1.0, printed=False), np.float32)
+        w = min(W, pl.PANEL_W - x0)
+        mix = np.ones(w, np.float32)
+        if i:                                       # fade in over the piece before
+            mid = (PIECE_X[i - 1] + W + x0) // 2 - x0
+            mix = np.clip((np.arange(w) - (mid - 70)) / 140.0, 0.0, 1.0).astype(np.float32)
+        art[:, x0:x0 + w] += (piece[:, :w] - art[:, x0:x0 + w]) * mix[None, :, None]
+    art = Image.fromarray(np.clip(art, 0, 255).astype(np.uint8))
     # then one soft light across the whole panel, from above: brighter at the top, the same at every x so views still join
     ramp = np.interp(np.arange(H), [0, H * 0.28, H * 0.62, H], [1.07, 1.045, 0.975, 0.93])[:, None, None]
     plate = np.asarray(art, np.float32)
-    inked = np.zeros((H, art.width, 1), np.float32)     # (the plate is rendered a little wider than the panel)
-    inked[:, :pl.PANEL_W] = np.asarray(p.ink.im.resize((pl.PANEL_W, H), Image.LANCZOS), np.float32)[:, :, 3:] / 255.0
-    art = Image.fromarray(np.clip(plate * (1.0 + (ramp - 1.0) * (1.0 - inked)), 0, 255).astype(np.uint8))
+    art = Image.fromarray(np.clip(plate * ramp, 0, 255).astype(np.uint8)).convert("RGBA")
+    art.alpha_composite(p.ink.im.resize((pl.PANEL_W, H), Image.LANCZOS))        # the printing, in one piece over the joins
+    art = art.convert("RGB")
     tabs = [panel_tab(p, art), mt.tab(perform), settings_tab()]
-    qpanel = ["pitch", "tim", "waveshape", "idx", "frq", "g1", "att", "dec", "per", "g1_cv", "tim_cv", "pitch_cv",
-              "chan_a", "chan_b", "reverb", "volume"]
-    maps = []
-    for tab_no, rows in ((1, [qpanel[i:i + 4] for i in range(0, 16, 4)]), (2, perform.qrows)):
-        q = {"Q-Link %d" % n: -1 for n in range(1, 17)}
-        for gi, keys in enumerate(rows):
-            for i, key in enumerate(keys):
-                q["Q-Link %d" % (13 - 4 * gi + i)] = IDS.index(key)
-        maps.append({"Tab": tab_no, "SubTab": 1, "Bank Direction": "RowTopDown", "Q-Links": q})
+    # PANEL: numbers 1-4 are bank A (the top row of knobs), 5-8 bank B, and so on
+    maps = [{"Tab": 1, "SubTab": 1, "Bank Direction": "RowTopDown",
+             "Q-Links": {"Q-Link %d" % (13 - 4 * (i // 4) + i % 4): IDS.index("q%02d" % (i + 1)) for i in range(16)}}]
+    q = {"Q-Link %d" % n: -1 for n in range(1, 17)}
+    for gi, keys in enumerate(perform.qrows):
+        for i, key in enumerate(keys):
+            q["Q-Link %d" % (13 - 4 * gi + i)] = IDS.index(key)
+    maps.append({"Tab": 2, "SubTab": 1, "Bank Direction": "RowTopDown", "Q-Links": q})
     defs = [{"key": "knob overlay", "value": mt.overlay_def()}] + [{"key": k, "value": v} for k, v in mt.DEFS.items()]
     repl = [{"key": P(k), "value": v} for k, v in mt.CHOICES.items()]
     tui = {"pageData": {"version": 1, "componentDefinitions": {"version": 2, "importFiles": [], "localComponentDefinitions": defs},

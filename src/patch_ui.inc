@@ -18,10 +18,83 @@
 	};
 
 	// host side: the pad, and the buttons (momentary ones reset themselves in the skin)
+	// PANEL's Q-Links take the section whose title was last tapped: its controls (lay::kQ), a number beside each, and
+	// corners round the section
+	void qTick()
+	{
+		const int asked = qAsked_.exchange(0);
+		const int s = asked > 0 && asked <= lay::kSections ? asked - 1 : qSection_;
+		const bool moved = s != qSection_;
+		const unsigned turned = qTurned_.exchange(0);
+		qSection_ = s;
+		if (s < 0) // no title tapped yet: the Q-Links are idle and nothing is marked
+			return;
+		for (int i = 0; i < 16; ++i) {
+			const int q = kP_q01 + i, t = lay::kQ[s][i].param;
+			if (!moved && (turned & (1u << i))) { // a knob: its target follows; the knob keeps its own travel
+				if (t < 0)
+					continue;
+				values_[size_t(t)]->store(param(t).toNormalised(param(t).toPlain(values_[size_t(q)]->load())));
+				qSeen_[i] = values_[size_t(t)]->load();
+				tell(t);
+				continue;
+			}
+			const float n = t < 0 ? 0.0f : values_[size_t(t)]->load();
+			if (moved) {
+				std::string name = t < 0 ? std::string("-") : param(t).name;
+				name.resize(std::min<size_t>(name.size(), 15)); // short enough to be kept in place
+				const_cast<mpc::Param &>(param(q)).name = name;
+			}
+			if (moved || n != qSeen_[i]) { // another section, a touch or a preset: the knob takes the value
+				qSeen_[i] = n;
+				values_[size_t(q)]->store(n);
+				tell(q);
+			}
+		}
+		if (moved)
+			requestDisplayUpdate();
+		showBadges(s);
+	}
+
+	void showBadges(int s)
+	{
+		const float ox = float(lay::kViewX[viewNow()]), w = float(lay::kPageW);
+		for (int i = 0; i < 16; ++i) {
+			const lay::QCtl &c = lay::kQ[s][i];
+			const float x = float(c.x) - ox;
+			const bool on = c.param >= 0 && x > 8.0f && x < w - 8.0f;
+			if (on) {
+				show(kP_qb00x + 2 * i, acrossPuck(x, lay::kBadgeD));
+				show(kP_qb00x + 2 * i + 1, upPuck(float(c.y), lay::kBadgeD));
+			}
+			show(kP_qv00 + i, on ? 1.0f : 0.0f);
+		}
+		const float a = float(lay::kSectionX[s][0]) - ox, b = float(lay::kSectionX[s][1]) - ox;
+		const bool here = b > 30.0f && a < w - 30.0f;
+		if (here) {
+			const float x0 = std::min(std::max(a + 15.0f, 15.0f), w - 15.0f), x1 = std::min(std::max(b - 15.0f, 15.0f), w - 15.0f);
+			const float y0 = float(lay::kHead) + 43.0f, y1 = float(lay::kPageH) - 15.0f;
+			for (int n = 0; n < 4; ++n) {
+				show(kP_qc0x + 2 * n, acrossPuck(n & 1 ? x1 : x0, 26));
+				show(kP_qc0x + 2 * n + 1, upPuck(n & 2 ? y1 : y0, 26));
+			}
+		}
+		show(kP_qcv, here ? 1.0f : 0.0f);
+	}
+
 	bool patchParam(int index, float plain)
 	{
 		if (index < kP_view)
 			return false;
+		if (index == kP_qfocus) {
+			if (plain >= 0.5f)
+				qAsked_.store(int(std::lround(plain)));
+			return true;
+		}
+		if (index >= kP_q01 && index < kP_q01 + 16) {
+			qTurned_.fetch_or(1u << (index - kP_q01));
+			return true;
+		}
 		if (index == kP_tcx || index == kP_tcy) { // every report is queued: the worker may be busy drawing
 			const unsigned head = touchHead_.load(std::memory_order_relaxed);
 			ring_[head % kRing] = {get(kP_tcx), get(kP_tcy)};
@@ -435,9 +508,17 @@
 		// the sides that scroll the panel
 		const int from = g_.lifted ? g_.fixedJack : sel_;
 		const int ring = from < 0 ? 0 : 1 + (g_.lifted ? g_.colour : jackColour(from));
-		const bool fromInput = from >= 0 && lay::kJacks[from].dest >= 0;
-		show(kP_ring_in, float(fromInput ? 0 : ring));
-		show(kP_ring_out, float(fromInput ? ring : 0));
+		int used = 0;
+		for (int j = 0; ring && j < lay::kNumJacks && used < lay::kRings; ++j) {
+			if (!allowed(from, j) || jackX(j) < 0.0f || jackX(j) > float(lay::kPageW))
+				continue;
+			show(kP_rg00x + 2 * used, acrossPuck(jackX(j), lay::kRingD));
+			show(kP_rg00x + 2 * used + 1, upPuck(float(lay::kJacks[j].y), lay::kRingD));
+			show(kP_rv00 + used, float(ring));
+			++used;
+		}
+		for (; used < lay::kRings; ++used)
+			show(kP_rv00 + used, 0.0f);
 		const bool over = g_.lifted && g_.hover >= 0;
 		if (over) { // the hover ring is a larger picture, placed by the same two values as the plug
 			show(kP_drag_x, acrossPuck(plugX_, lay::kPlugD));
@@ -496,10 +577,17 @@
 			for (int r = 0; r < lay::kRows; ++r)
 				listRows_[r] = rows[r];
 		}
-		counter_ = (counter_ + 1) % 1024;
-		pushValue(kP_pr_info, float(counter_));
+		// the host reads a row again when its value changes: a value made from the words, so that the same list always has
+		// the same one (a state saved and loaded keeps it)
+		std::string words = info;
 		for (int r = 0; r < lay::kRows; ++r)
-			pushValue(kP_pr_row0 + r, float(counter_));
+			words += "\n" + rows[r];
+		const float stamp = float(1 + std::hash<std::string>{}(words) % 1023);
+		for (int r = -1; r < lay::kRows; ++r) {
+			if (stateAt_.load() != seenState_) // a state loaded meanwhile: its values stand until the list is made again
+				return;
+			pushValue(r < 0 ? kP_pr_info : kP_pr_row0 + r, stamp);
+		}
 		wantDisplay_.store(true);
 	}
 
@@ -633,6 +721,7 @@
 			layoutCords();
 			heldDirty_ = true;
 		}
+		qTick();
 		show(kP_pview, patchMode() || g_.lifted || sel_ >= 0 ? 1.0f : 0.0f);
 		if (heldDirty_ && now - lastHeld_ >= kHeldMs) {
 			heldDirty_ = false;
@@ -667,6 +756,10 @@
 	int sel_ = -1, chunks_[lay::kColours] = {};
 	float plugX_ = 0, plugY_ = 0;
 	bool heldDirty_ = true, shownChunks_ = false;
+	std::atomic<unsigned> qTurned_{0};
+	std::atomic<int> qAsked_{0};
+	int qSection_ = -1;
+	float qSeen_[16] = {};
 	std::vector<int> recent_;
 	std::vector<Want> wanted_;
 	size_t wantedAt_ = 0;

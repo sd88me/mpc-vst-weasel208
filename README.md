@@ -13,37 +13,52 @@ with a real 208. There is no packaged download yet.
 - Complex oscillator with the timbre wavefolder, modulation oscillator (FM, AM, balanced), dual lopass gate with its three modes.
 - Five-stage sequencer, envelope generator, pulser, random voltage source, inverter, and the 218 keyboard's pressure, portamento
   and preset voltages.
-- Banana patching. Attack, duration and decay, which the original offers only on a program card, have jacks too.
+- Banana patching with cables, jack to jack. Attack, duration and decay, which the original offers only on a program card, have
+  jacks too.
 - Spring reverb (a delay model tuned to a medium-decay tank, not a circuit model).
-- Factory programs from the 1974 manual's patch charts and new ones, and 32 user presets with a naming keyboard.
+- 35 factory programs, from the 1974 manual's patch charts and new ones, and 32 user presets with a naming keyboard.
 
 What each circuit model is taken from, and what is assumed, is in [docs/circuit.md](docs/circuit.md).
 
-## Two layouts
-Both are in this repository and install side by side while the choice is open. Their presets are not interchangeable.
+## The panel
+The whole instrument is one panel, laid out after the original, seen a screen at a time. Tap the section names or the arrows in the
+top bar to move along it, or swipe bare panel.
 
-### Beta 2: one panel, real cables
-The whole instrument on one panel, with the jacks where you would look for them.
+![Complex oscillator, gate and output](docs/screenshots/gate.png)
 
-![Oscillators, gate and output](docs/screenshots/oscillators.png)
+Switches are set by tapping their printed positions. The soft blue mark shows the one in use.
 
-- Tap the section names or the arrows to move along the panel, or swipe bare panel.
-- Drag from jack to jack, or tap one and then the other. Rings mark the jacks that can take the cable.
-- While playing, a cable shows as two numbered plugs. **PATCH MODE** draws the cables over the dimmed panel and locks the controls.
+## Patching
+Drag from jack to jack, or tap one and then the other. Dashed rings mark the jacks that can take the cable.
+
+![Rings on the jacks that can take a cable from the envelope](docs/screenshots/patching.png)
+
+- While playing, a cable shows as two numbered plugs, so the controls stay clear.
+- **PATCH MODE** draws the cables over the dimmed panel and locks the controls. Tap bare panel to play again.
 - Drag a plug out of an input to move or pull a cable. Hold it in the yellow strip at a side to scroll with it.
-- **SETTINGS**: drag, tap or both; cable colours; pull all; load, save, rename and delete presets.
 
 ![Patch mode](docs/screenshots/patch-mode.png)
-![Settings](docs/screenshots/settings.png)
 
-### Beta 1: pages
-Four fixed pages, with the patch field as a matrix of cables and amounts.
+## Q-Links
+Tap a section's title and the Q-Links take that section. Numbered badges show which knob turns what, and orange corners mark the
+section. Badges 1-4 are the first bank, 5-8 the second, and so on, a colour each. The Q-Links stay on the section until another
+title is tapped.
 
-![SOUND page (offline preview)](docs/screenshots/beta1-sound.png)
+![Q-Links on the modulation oscillator](docs/screenshots/qlinks.png)
+
+## PERFORM and SETTINGS
+**PERFORM** holds what the 218 keyboard did (portamento, pressure, keyboard shift, preset voltages and pads) and master tuning.
+
+![PERFORM](docs/screenshots/perform.png)
+
+**SETTINGS** chooses drag, tap or both for patching and how cables are coloured, pulls every cable, and loads, saves, renames and
+deletes presets.
+
+![SETTINGS](docs/screenshots/settings.png)
 
 ## Playing it on an MPC
 - Monophonic, last note priority, like the original.
-- **Pressure** (PERFORM page) comes from pad aftertouch, velocity or the mod wheel.
+- **Pressure** (PERFORM tab) comes from pad aftertouch, velocity or the mod wheel.
 - **Self-pulser runs** decides when self-running patches sound: while keys are held (default), with the transport, or always.
 - Pulser SYNC locks it to the song position. Pitch bend is +/- 2 semitones; the sustain pedal works.
 - With PITCH at the bottom (55) and the oscillator's KEYBOARD switch "in", it plays at concert pitch.
@@ -66,8 +81,7 @@ Needs the Akai MPC Plugin SDK (set `MPC_SDK`), Python 3 with Pillow, NumPy and c
     docker build -t analogspice-blender tools/blender   # once: Blender for the skin
     ./build-sdk.sh          # native test build + arm32 + arm64
     ./build-sdk.sh test     # plus engine, preset and patching checks and the SDK's host simulator
-    ./build-sdk.sh beta     # "Weasel-208 Beta" (Beta 1)
-    ./build-sdk.sh beta2    # "Weasel-208 Beta 2"; run one of the builds above first, it reuses their rendered parts
+    ./build-sdk.sh beta     # "Weasel-208 Beta 2", a second identity that installs next to the release
 
 Copy the built `sd88me - VST - ...` folder into the `VST2 Plugins` folder on the device's drive and restart MPC.
 

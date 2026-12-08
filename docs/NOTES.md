@@ -34,10 +34,20 @@
 - 2026-12-08, Live III: Beta 2 loads, plugs are centred, the preset list loads. Seen: long cords dotted (pool of 128 pucks per
   colour); PRESET box not updated by SETTINGS > LOAD.
 
-## To check on the device
-- Beta 2: 1986 widgets on the panel: load time, tab switch, scroll redraw speed, any audio glitch while cords redraw.
-- Beta 2: do cords, plugs and the touch pad behave; are three jack-to-jack gestures reliable by finger.
+## One panel, 2026-12-08
+- Beta 1 (pages) removed; the one-panel build is the plugin. `./build-sdk.sh beta` is its test identity ("Weasel-208 Beta 2").
+- Panel restyled after the original; switches are printed positions with a tint on the one in use.
+- Q-Links: sixteen stand-in parameters the plugin points at the section whose title was tapped, with badge and corner pucks
+  (MPC's own highlight boxes are fixed to the screen, so they cannot follow a scrolling panel).
+- On the Live III, Image widgets gated by IndexedEnabling never drew as jack rings (cause not found); XYPad pucks do.
+- Cord in hand: 12 dots, which cured most of the audio glitching while dragging.
+- Live III, user: rings, Q-Link marks and dragging good.
+- MPC deadlocked once with several plugins loaded: an audio thread was inside another plugin's host callback, and this plugin's
+  worker was one of several waiting. Cause not established.
+
+## To check
 - Force (arm32): not tried.
+- Whether Q-Link turns record automation.
 
 ## Later ideas
 - Effect variant with audio in (preamp, envelope detector, balanced modulator).
