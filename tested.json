@@ -1,0 +1,9 @@
+[
+  {
+    "version": "0.1.0",
+    "device": "MPC Live III (Gen2)",
+    "firmware": "MPC OS 3.11.0.12",
+    "date": "2026-12-08",
+    "note": "The release build copied into VST2 Plugins from the SDK zip: loads and works (author's check). Panel, patching, rings, Q-Links and presets were exercised on the same source as the beta build. Not tried on the device: install.sh or Plugin Manager, the 32-bit build, any first-generation MPC or Force."
+  }
+]
