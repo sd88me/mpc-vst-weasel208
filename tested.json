@@ -5,5 +5,12 @@
     "firmware": "MPC OS 3.11.0.12",
     "date": "2026-12-08",
     "note": "The release build copied into VST2 Plugins from the SDK zip: loads and works (author's check). Panel, patching, rings, Q-Links and presets were exercised on the same source as the beta build. Not tried on the device: install.sh or Plugin Manager, the 32-bit build, any first-generation MPC or Force."
+  },
+  {
+    "version": "0.1.0",
+    "device": "Akai Force (Gen1)",
+    "firmware": "MPC OS 3.10.1.12",
+    "date": "2026-12-09",
+    "note": "32-bit build installed with Plugin Manager. CPU bench (docs/BENCH.md, core 1, 128-frame blocks): 12% idle, 12.5% with 16 voices, Q-Link sweep p99 17.3% and worst block 19.7%, release tail 15.6%; verdict WARN, so expect one or two instances, not many. Bench only: the audio path, not the screen or patching on the Force."
   }
 ]
