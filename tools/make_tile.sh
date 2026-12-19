@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SUPERSEDED 2026-12-19: browser_images/ now come from ~/sd88me-tiles (make_tiles.py: wordmark + SD88ME mark and sigil). Running this overwrites them.
 # The Sounds mode tile and Track Edit icon in browser_images/, drawn by the SDK's tools/make_tile.py over the right end of the panel
 # (python3 tools/panel2.py . --preview first).
 set -euo pipefail
