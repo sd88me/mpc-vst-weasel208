@@ -12,5 +12,19 @@
     "firmware": "MPC OS 3.10.1.12",
     "date": "2026-12-09",
     "note": "32-bit build installed with Plugin Manager. CPU bench (docs/BENCH.md, core 1, 128-frame blocks): 12% idle, 12.5% with 16 voices, Q-Link sweep p99 17.3% and worst block 19.7%, release tail 15.6%; verdict WARN, so expect one or two instances, not many. Bench only: the audio path, not the screen or patching on the Force."
+  },
+  {
+    "version": "0.1.1",
+    "device": "MPC Live III (Gen2)",
+    "firmware": "MPC OS 3.11.0.12",
+    "date": "2026-12-20",
+    "note": "Icon-only release (Sounds mode tile and Track Edit icon): same plugin files as 0.1.0, tested on this device on 2026-12-08."
+  },
+  {
+    "version": "0.1.1",
+    "device": "Akai Force (Gen1)",
+    "firmware": "MPC OS 3.10.1.12",
+    "date": "2026-12-20",
+    "note": "Icon-only release (Sounds mode tile and Track Edit icon): same plugin files as 0.1.0, tested on this device on 2026-12-09."
   }
 ]
